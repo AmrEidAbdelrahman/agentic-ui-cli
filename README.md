@@ -7,7 +7,7 @@ One install has everything: the toolbar, its build plugin for Vite, Next.js and 
 ## 1. Install
 
 ```sh
-npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.2.0"
+npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.2.1"
 ```
 
 Pin the tag so `npm ci` stays reproducible. pnpm and yarn take the same spec. For a private repository, the machine (and CI) needs git access to it.
@@ -75,9 +75,9 @@ If init can't (another framework, an unusual config file), these are the pieces.
 
 ```ts
 import { agenticUI } from '@agentic-ui/toolbar/vite';
-import uiConfig from './agentic-ui.config';
 
-export default defineConfig({ plugins: [agenticUI({ config: uiConfig }), react()] });
+// Finds agentic-ui.config.ts in the project root by itself (Vite 6.1 or later).
+export default defineConfig({ plugins: [agenticUI(), react()] });
 ```
 
 Next.js:

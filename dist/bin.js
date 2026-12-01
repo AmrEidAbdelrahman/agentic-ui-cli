@@ -571,16 +571,23 @@ export default withAgenticUI({}, { config: uiConfig });
   }
   const code = readFileSync3(bundlerFile, "utf8");
   if (framework === "vite") {
+    const older = `agenticUI({ config: uiConfig })`;
+    if (code.includes(older) && code.includes(configImport)) {
+      const next3 = code.replace(older, "agenticUI()").replace(new RegExp(`^${configImport.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ 	]*\\r?\\n`, "m"), "");
+      writeFileSync2(bundlerFile, next3);
+      record(bundlerFile, "updated", "agenticUI() now finds agentic-ui.config itself");
+      return;
+    }
     if (code.includes("agenticUI(")) {
       record(bundlerFile, "unchanged");
       return;
     }
     if (kind === "cjs" || (code.match(/plugins\s*:\s*\[/g) ?? []).length !== 1) {
-      manual.push(`Add \`agenticUI({ config: uiConfig })\` to the plugins in ${show(bundlerFile)}, with \`import { agenticUI } from '${plugin}';\` and \`${configImport}\`.`);
+      manual.push(`Add \`agenticUI()\` to the plugins in ${show(bundlerFile)}, with \`import { agenticUI } from '${plugin}';\`. It reads ${configName} by itself.`);
       return;
     }
-    let next2 = code.replace(/plugins\s*:\s*\[/, (m) => `${m}agenticUI({ config: uiConfig }), `);
-    next2 = addImports(next2, [`import { agenticUI } from '${plugin}';`, configImport]);
+    let next2 = code.replace(/plugins\s*:\s*\[/, (m) => `${m}agenticUI(), `);
+    next2 = addImports(next2, [`import { agenticUI } from '${plugin}';`]);
     writeFileSync2(bundlerFile, next2);
     record(bundlerFile, "updated", "adds the agenticUI plugin, which reads agentic-ui.config");
     if (code.includes("agenticSource(")) manual.push(`${show(bundlerFile)} also has agenticSource(); agenticUI() adds the same source attributes, so remove agenticSource().`);

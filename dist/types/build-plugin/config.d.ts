@@ -4,7 +4,10 @@ export type { AgenticUIConfig, ResolvedConfig } from '../toolbar/config.js';
 /** The constant the page reads: the resolved config, or false when this build has no toolbar. */
 export declare const DEFINE_NAME = "__AGENTIC_UI__";
 export interface AgenticUIOptions {
-    /** The declared config: the default export of agentic-ui.config.ts. Default: all defaults. */
+    /**
+     * The declared config: the default export of agentic-ui.config.ts. Vite's agenticUI() loads that
+     * file from the project root itself when this is left out. Default: all defaults.
+     */
     config?: AgenticUIConfig;
     /**
      * data-source and data-component attributes on elements, so notes name the file and line.

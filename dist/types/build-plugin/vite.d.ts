@@ -13,15 +13,16 @@ export type { AgenticUIOptions, AgenticUIConfig, ResolvedConfig } from './config
  */
 export declare function agenticSource(options?: SourceAttributeOptions): Plugin;
 export default agenticSource;
+/** Config files agenticUI() looks for in the project root, in this order. */
+export declare const CONFIG_FILES: string[];
 /**
- * The toolbar's package config for this build, plus source attributes. Reads
- * agentic-ui.config.ts (passed in) and AGENTIC_UI_* from the environment and Vite's .env
- * files for the mode, and gives the page `__AGENTIC_UI__`. Bad config stops the build.
+ * The toolbar's package config for this build, plus source attributes. Reads agentic-ui.config
+ * from the project root (or `options.config`), and AGENTIC_UI_* from the environment and Vite's
+ * .env files for the mode, and gives the page `__AGENTIC_UI__`. Bad config stops the build.
  *
  * ```ts
  * import { agenticUI } from '@agentic-ui/build-plugin/vite';
- * import uiConfig from './agentic-ui.config';
- * export default defineConfig({ plugins: [agenticUI({ config: uiConfig }), react()] });
+ * export default defineConfig({ plugins: [agenticUI(), react()] });
  * ```
  * `vite build --mode staging` (or APP_ENV=staging) builds for staging.
  */
