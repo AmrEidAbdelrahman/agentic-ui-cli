@@ -109,6 +109,19 @@ function nextLayout(appDir) {
   }
   throw new InitError("found Next.js but no App Router root layout (app/layout.tsx); the Pages Router is not supported yet");
 }
+function angularApp(appDir) {
+  const file = path2.join(appDir, "angular.json");
+  const json = readJson(file);
+  const projects = json.projects ?? {};
+  const name = (typeof json.defaultProject === "string" && projects[json.defaultProject] ? json.defaultProject : void 0) ?? Object.keys(projects).find((k) => projects[k]?.projectType === "application");
+  if (!name) throw new InitError("angular.json has no application project");
+  const options = projects[name]?.architect?.build?.options ?? {};
+  const main2 = options.browser ?? options.main;
+  if (typeof main2 !== "string") throw new InitError(`couldn't find the browser entry (build options "browser") of ${name} in angular.json`);
+  const entry = path2.join(appDir, main2);
+  if (!existsSync2(entry)) throw new InitError(`angular.json points at ${main2}, which doesn't exist`);
+  return { angular: { file, project: name }, entry };
+}
 function detectProject(appDir, options = {}) {
   const pkgFile = path2.join(appDir, "package.json");
   if (!existsSync2(pkgFile)) throw new InitError(`no package.json in ${appDir}; run init in your app's folder`);
@@ -124,23 +137,51 @@ function detectProject(appDir, options = {}) {
       typescript: existsSync2(path2.join(appDir, "tsconfig.json"))
     };
   }
-  if (!deps.react) {
-    throw new InitError("this app doesn't use React. Phase 1 supports React with Vite or Next.js; other frameworks can use @agentic-ui/adapter-attributes by hand");
+  if (deps["@sveltejs/kit"]) throw new InitError("this is a SvelteKit app, which init can't set up yet. Set it up by hand: the build plugin in vite.config, and the start module loaded from src/hooks.client.ts (see the README)");
+  if (deps.nuxt) throw new InitError("this is a Nuxt app, which init can't set up yet. Set it up by hand: the build plugin in nuxt.config's vite.plugins, and the start module loaded from a client plugin, plugins/agentic-ui.client.ts (see the README)");
+  let framework;
+  let ui;
+  if (deps["@angular/core"]) {
+    if (!existsSync2(path2.join(appDir, "angular.json"))) throw new InitError("found Angular but no angular.json; init sets up Angular CLI apps. Set others up by hand (see the README)");
+    framework = "angular";
+    ui = "angular";
+  } else if (deps.next) {
+    if (!deps.react) throw new InitError("found Next.js but not React");
+    framework = "next";
+    ui = "react";
+  } else if (deps.vite) {
+    framework = "vite";
+    const found = ["react", "vue", "svelte"].filter((u) => deps[u]);
+    if (found.length === 0) throw new InitError("found Vite but not React, Vue or Svelte; set the toolbar up by hand (see the README)");
+    ui = found[0];
+  } else {
+    throw new InitError("init sets up React (Vite or Next.js), Vue and Svelte (Vite) and Angular (Angular CLI) apps; this is none of them. Set it up by hand (see the README)");
   }
-  const framework = deps.next ? "next" : deps.vite ? "vite" : void 0;
-  if (!framework) throw new InitError("found React but neither Vite nor Next.js; set the toolbar up by hand (see the README)");
   const root = findRoot(appDir);
   const project = {
     appDir,
     root,
     framework,
+    ui,
     packageManager: detectPackageManager(appDir, root, pkg),
     typescript: existsSync2(path2.join(appDir, "tsconfig.json"))
   };
   if (framework === "vite") project.entry = viteEntry(appDir);
-  else project.layout = nextLayout(appDir);
+  else if (framework === "next") project.layout = nextLayout(appDir);
+  else Object.assign(project, angularApp(appDir));
   if (/\.tsx?$/.test(project.entry ?? project.layout ?? "")) project.typescript = true;
   return project;
+}
+function projectName(p) {
+  if (p.framework === "next") return "Next.js App Router";
+  if (p.framework === "angular") return "Angular CLI";
+  if (p.framework === "vite") return `Vite + ${{ react: "React", vue: "Vue", svelte: "Svelte", angular: "Angular" }[p.ui ?? "react"]}`;
+  return "web";
+}
+function stagingBuild(p) {
+  if (p.framework === "angular") return "ng build --configuration staging";
+  if (p.framework === "next") return "APP_ENV=staging next build";
+  return "vite build --mode staging (or APP_ENV=staging vite build)";
 }
 
 // packages/cli/src/init.ts
@@ -150,65 +191,83 @@ import path3 from "path";
 
 // packages/cli/src/templates.ts
 var MARKER = "Added by `agentic-ui init`";
-var PACKAGES = [
-  "@agentic-ui/toolbar",
-  "@agentic-ui/build-plugin",
-  "@agentic-ui/adapter-attributes",
-  "@agentic-ui/adapter-react",
-  "@agentic-ui/handler-clipboard",
-  "@agentic-ui/handler-mcp",
-  "@agentic-ui/bridge"
-];
 var EXTENSION_PACKAGES = ["@agentic-ui/bridge"];
 function envVar(framework) {
   return framework === "vite" ? "VITE_AGENTIC_UI_BRIDGE" : "NEXT_PUBLIC_AGENTIC_UI_BRIDGE";
 }
 var STANDALONE_PACKAGES = ["@agentic-ui/toolbar"];
+function packagesFor(framework, ui) {
+  return [
+    "@agentic-ui/toolbar",
+    ...framework === "angular" ? [] : ["@agentic-ui/build-plugin", "@agentic-ui/adapter-attributes"],
+    `@agentic-ui/adapter-${ui}`,
+    "@agentic-ui/handler-clipboard",
+    ...framework === "angular" ? [] : ["@agentic-ui/handler-mcp", "@agentic-ui/bridge"]
+  ];
+}
 function pluginImport(framework, standalone) {
   return standalone ? `@agentic-ui/toolbar/${framework}` : `@agentic-ui/build-plugin/${framework}`;
 }
-function startModule(framework, opts = {}) {
-  if (opts.standalone) {
-    return `// ${MARKER}. Starts the Agentic UI toolbar as agentic-ui.config says. Builds without
-// the toolbar (production, unless the config lists it) never load this file.
-/// <reference types="@agentic-ui/toolbar/config" />
-import { start as startToolbar } from '@agentic-ui/toolbar';
-import { attributes } from '@agentic-ui/toolbar/attributes';
-import { react } from '@agentic-ui/toolbar/react';
-import { clipboard } from '@agentic-ui/toolbar/clipboard';
+function from(name, standalone) {
+  const pkg = { attributes: "adapter-attributes", react: "adapter-react", vue: "adapter-vue", svelte: "adapter-svelte", angular: "adapter-angular", clipboard: "handler-clipboard" };
+  return standalone ? `@agentic-ui/toolbar/${name}` : `@agentic-ui/${pkg[name]}`;
+}
+function startModule(o) {
+  const standalone = o.standalone === true;
+  if (o.framework === "angular") {
+    return `// ${MARKER}. Starts the Agentic UI toolbar as agentic-ui.config says. angular.json
+// sets __AGENTIC_UI_ENV__ per build configuration; production builds never load this file.
+import { resolveConfig, start as startToolbar } from '@agentic-ui/toolbar';
+import { angular } from '${from("angular", standalone)}';
+import { clipboard } from '${from("clipboard", standalone)}';
+import uiConfig from '${o.configPath ?? "../agentic-ui.config"}';
+
+declare const __AGENTIC_UI_ENV__: string;
 
 export function start() {
-  return startToolbar(__AGENTIC_UI__, {
-    // attributes() first: in staging builds names are minified, and the build plugin writes the
-    // real component names and files onto the elements.
-    adapters: [attributes(), react()],
-    handlers: [clipboard()],
-  });
+  const { config, errors } = resolveConfig({ config: uiConfig, env: { AGENTIC_UI_ENV: __AGENTIC_UI_ENV__ } });
+  if (errors.length) {
+    console.error(errors.join('\\n'));
+    return null;
+  }
+  return startToolbar(config, { adapters: [angular()], handlers: [clipboard()] });
 }
 `;
   }
-  const env = framework === "vite" ? "import.meta.env.VITE_AGENTIC_UI_BRIDGE" : "process.env.NEXT_PUBLIC_AGENTIC_UI_BRIDGE";
-  return `// ${MARKER}. Starts the Agentic UI toolbar as agentic-ui.config says. Builds without
-// the toolbar (production, unless the config lists it) never load this file.
-/// <reference types="@agentic-ui/toolbar/config" />
-import { start as startToolbar } from '@agentic-ui/toolbar';
-import { attributes } from '@agentic-ui/adapter-attributes';
-import { react } from '@agentic-ui/adapter-react';
-import { clipboard } from '@agentic-ui/handler-clipboard';
-import { mcpFromEnv } from '@agentic-ui/handler-mcp';
-
-export function start() {
-  // Port and token of the local bridge, from .env.development.local. Staging builds have none.
-  const bridge = mcpFromEnv(${env});
-  return startToolbar(__AGENTIC_UI__, {
-    // attributes() first: in staging builds names are minified, and the build plugin writes the
-    // real component names and files onto the elements.
-    adapters: [attributes(), react(bridge ? { resolveServerFrames: bridge.resolveServerFrames } : {})],
-    handlers: bridge ? [clipboard(), bridge] : [clipboard()],
-  });
+  const bridge = !standalone;
+  const env = o.framework === "vite" ? "import.meta.env.VITE_AGENTIC_UI_BRIDGE" : "process.env.NEXT_PUBLIC_AGENTIC_UI_BRIDGE";
+  const uiAdapter = o.ui === "react" && bridge ? "react(bridge ? { resolveServerFrames: bridge.resolveServerFrames } : {})" : `${o.ui}()`;
+  const lines = [
+    `// ${MARKER}. Starts the Agentic UI toolbar as agentic-ui.config says. Builds without`,
+    "// the toolbar (production, unless the config lists it) never load this file.",
+    '/// <reference types="@agentic-ui/toolbar/config" />',
+    "import { start as startToolbar } from '@agentic-ui/toolbar';",
+    `import { attributes } from '${from("attributes", standalone)}';`,
+    `import { ${o.ui} } from '${from(o.ui, standalone)}';`,
+    `import { clipboard } from '${from("clipboard", standalone)}';`,
+    ...bridge ? ["import { mcpFromEnv } from '@agentic-ui/handler-mcp';"] : [],
+    "",
+    "export function start() {",
+    ...bridge ? [
+      "  // Port and token of the local bridge, from .env.development.local. Staging builds have none.",
+      `  const bridge = mcpFromEnv(${env});`
+    ] : [],
+    "  return startToolbar(__AGENTIC_UI__, {",
+    "    // attributes() first: in staging builds names are minified, and the build plugin writes the",
+    "    // real component names and files onto the elements.",
+    `    adapters: [attributes(), ${uiAdapter}],`,
+    `    handlers: ${bridge ? "bridge ? [clipboard(), bridge] : [clipboard()]" : "[clipboard()]"},`,
+    "  });",
+    "}",
+    ""
+  ];
+  return lines.join("\n");
 }
+var ANGULAR_HOOK = `
+// Agentic UI toolbar, in builds whose angular.json configuration sets __AGENTIC_UI_ENV__ (${MARKER}).
+declare const __AGENTIC_UI_ENV__: string | undefined;
+if (typeof __AGENTIC_UI_ENV__ !== 'undefined' && __AGENTIC_UI_ENV__) void import('./agentic-ui.start').then((m) => m.start());
 `;
-}
 var VITE_HOOK = `
 // Agentic UI toolbar, in builds whose agentic-ui.config has it (${MARKER}).
 if (typeof __AGENTIC_UI__ !== 'undefined' && __AGENTIC_UI__) void import('./agentic-ui.start').then((m) => m.start());
@@ -242,7 +301,28 @@ export function AgenticUIToolbar() {
 }
 `;
 }
-function configFile(kind) {
+function configFile(kind, framework = "vite") {
+  if (framework === "angular") {
+    return `// ${MARKER}. What the Agentic UI toolbar does in each build.
+// angular.json names the build: its "development" and "staging" configurations set
+// __AGENTIC_UI_ENV__; production sets nothing, so it contains none of the toolbar.
+// Every setting: https://github.com/AmrEidAbdelrahman/agentic-ui-cli#readme
+import { defineConfig } from '@agentic-ui/toolbar/config';
+
+export default defineConfig({
+  environments: ['development', 'staging'],
+  // Who sees it. Default: everyone in development; elsewhere only after ?feedback=on.
+  // access: { mode: 'open' },
+  features: {
+    screenshots: true,
+  },
+  // Ticket fields on notes (expected, actual, steps, severity, type):
+  // fields: { types: ['Bug', 'Change'], severities: ['Blocker', 'Major', 'Minor'] },
+  // Elements whose content never goes in a note or screenshot:
+  // privacy: { mask: ['[data-private]'] },
+});
+`;
+  }
   const head = kind === "cjs" ? "const { defineConfig } = require('@agentic-ui/toolbar/config');\n\nmodule.exports = defineConfig({" : "import { defineConfig } from '@agentic-ui/toolbar/config';\n\nexport default defineConfig({";
   return `// ${MARKER}. What the Agentic UI toolbar does in each build.
 // AGENTIC_UI_* variables override it per environment, e.g. AGENTIC_UI_FEATURES=-screenshots.
@@ -392,9 +472,10 @@ var posix = (p) => p.split(path3.sep).join("/");
 async function runInit(options) {
   const extension = options.extension === true;
   const standalone = options.standalone === true && !extension;
-  const packages = extension ? EXTENSION_PACKAGES : standalone ? STANDALONE_PACKAGES : PACKAGES;
   const project = detectProject(path3.resolve(options.cwd), { extension });
   const { appDir, root, framework, typescript } = project;
+  const packages = extension ? EXTENSION_PACKAGES : standalone ? STANDALONE_PACKAGES : packagesFor(framework, project.ui);
+  const bridge = !standalone && framework !== "angular";
   const changes = [];
   const manual = [];
   const show = (file) => posix(path3.relative(appDir, file)) || ".";
@@ -448,10 +529,23 @@ async function runInit(options) {
   } else {
     wired = true;
     const ts = typescript ? "ts" : "js";
-    wireBuild(project, generate, record, manual, show, standalone);
+    if (framework === "angular") {
+      const entry = project.entry;
+      generate(path3.join(appDir, "agentic-ui.config.ts"), configFile("ts", "angular"), "which builds get the toolbar, and what it does");
+      let configPath = posix(path3.relative(path3.dirname(entry), path3.join(appDir, "agentic-ui.config")));
+      if (!configPath.startsWith(".")) configPath = `./${configPath}`;
+      generate(path3.join(path3.dirname(entry), "agentic-ui.start.ts"), startModule({ framework, ui: "angular", standalone, configPath }));
+      const code = readFileSync3(entry, "utf8");
+      if (code.includes("agentic-ui.start")) record(entry, "unchanged");
+      else {
+        writeFileSync2(entry, `${code.replace(/\s*$/, "\n")}${ANGULAR_HOOK}`);
+        record(entry, "updated", "loads the toolbar in builds whose configuration names an environment");
+      }
+      wireAngular(project, record, manual, show);
+    } else wireBuild(project, generate, record, manual, show, standalone);
     if (framework === "vite") {
       const entry = project.entry;
-      generate(path3.join(path3.dirname(entry), `agentic-ui.start.${ts}`), startModule("vite", { standalone }));
+      generate(path3.join(path3.dirname(entry), `agentic-ui.start.${ts}`), startModule({ framework, ui: project.ui, standalone }));
       removeOld(path3.join(path3.dirname(entry), `agentic-ui.dev.${ts}`));
       const code = readFileSync3(entry, "utf8");
       if (code.includes("agentic-ui.start")) record(entry, "unchanged");
@@ -462,10 +556,10 @@ async function runInit(options) {
         writeFileSync2(entry, `${code.replace(/\s*$/, "\n")}${VITE_HOOK}`);
         record(entry, "updated", "loads the toolbar in builds whose config has it");
       }
-    } else {
+    } else if (framework === "next") {
       const layout = project.layout;
       const dir = path3.dirname(layout);
-      generate(path3.join(dir, `agentic-ui.start.${ts}`), startModule("next", { standalone }));
+      generate(path3.join(dir, `agentic-ui.start.${ts}`), startModule({ framework: "next", ui: "react", standalone }));
       removeOld(path3.join(dir, `agentic-ui.dev.${ts}`));
       generate(path3.join(dir, `agentic-ui-toolbar.${typescript ? "tsx" : "jsx"}`), nextComponent(typescript));
       const code = readFileSync3(layout, "utf8");
@@ -482,13 +576,13 @@ ${withComponent.slice(directive.length)}`;
       }
     }
   }
-  if (standalone) return { project, changes, manual, installCommand: command, wired, extension };
+  if (!extension && !bridge) return { project, changes, manual, installCommand: command, wired, extension };
   const hadConfig = readConfig(root) !== null;
   const config = await ensureConfig(root);
   record(path3.join(root, ".agentic-ui", "local.json"), hadConfig ? "unchanged" : "created", hadConfig ? void 0 : "bridge port and token (git-ignored)");
   if (!extension) writeEnv();
   function writeEnv() {
-    if (framework === "other") return;
+    if (framework !== "vite" && framework !== "next") return;
     const envFile = path3.join(appDir, ".env.development.local");
     const line = `${envVar(framework)}=${config.port}:${config.token}`;
     const existing = existsSync3(envFile) ? readFileSync3(envFile, "utf8") : void 0;
@@ -527,6 +621,48 @@ ${line}
     record(skillFile, "unchanged");
   }
   return { project, changes, manual, installCommand: command, wired, extension };
+}
+var ENV_DEFINE = "__AGENTIC_UI_ENV__";
+function wireAngular(project, record, manual, show) {
+  const { file, project: name } = project.angular;
+  const text = readFileSync3(file, "utf8");
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    manual.push(`${show(file)} isn't plain JSON (comments?), so init left it alone. In ${name}'s build, add "define": { "${ENV_DEFINE}": "''" } to the options, and "define": { "${ENV_DEFINE}": "'development'" } and { "${ENV_DEFINE}": "'staging'" } to those configurations.`);
+    return;
+  }
+  const build = json.projects[name].architect.build;
+  build.options ??= {};
+  build.configurations ??= {};
+  const base = { ...build.options.define };
+  build.options.define = { ...base, [ENV_DEFINE]: "''" };
+  let added = false;
+  if (!build.configurations.staging) {
+    const prod = build.configurations.production ?? {};
+    build.configurations.staging = { ...prod, optimization: { scripts: false, styles: true, fonts: true } };
+    delete build.configurations.staging.define;
+    added = true;
+  } else if (build.configurations.staging.optimization === true || build.configurations.staging.optimization?.scripts === true) {
+    manual.push(`${name}'s "staging" configuration minifies scripts, so notes won't name Angular components. Set "optimization": { "scripts": false, "styles": true, "fonts": true } there for names and files.`);
+  }
+  for (const [conf, env] of [["development", "development"], ["staging", "staging"]]) {
+    const c = build.configurations[conf];
+    if (!c) continue;
+    c.define = { ...base, ...c.define, [ENV_DEFINE]: `'${env}'` };
+  }
+  for (const [conf, c] of Object.entries(build.configurations)) {
+    if (conf !== "development" && conf !== "staging" && c.define && !(ENV_DEFINE in c.define)) c.define = { ...c.define, [ENV_DEFINE]: "''" };
+  }
+  const next = `${JSON.stringify(json, null, 2)}
+`;
+  if (next === text) {
+    record(file, "unchanged");
+    return;
+  }
+  writeFileSync2(file, next);
+  record(file, "updated", added ? 'adds a "staging" configuration, and sets the environment the toolbar reads per configuration' : "sets the environment the toolbar reads per configuration");
 }
 function addImports(code, lines) {
   const imports = [...code.matchAll(/^(?:import\s[^;]*?from\s*['"][^'"]+['"];?|const\s+[^=]+=\s*require\(['"][^'"]+['"]\);?)[ \t]*$/gm)];
@@ -675,18 +811,19 @@ function dockerNodeModulesVolumes(root, appDir) {
 var HELP = `agentic-ui <command>
 
 Commands:
-  init [--wire]   Set up the Agentic UI toolbar in this app: writes agentic-ui.config,
-                  adds the build plugin to vite.config or next.config, and loads the
-                  toolbar in builds whose config has it (staging by default).
+  init [--wire]   Set up the Agentic UI toolbar in this app (React, Vue or Svelte on Vite,
+                  Next.js App Router, Angular CLI): writes agentic-ui.config, adds the
+                  build plugin (or angular.json defines), and loads the toolbar in
+                  builds whose config has it (staging by default).
                   --wire: hook it in even if Docker keeps node_modules in a volume
                   (after installing the package in the container)
 
 Run it in your app's folder (the one with package.json).`;
 function report(r) {
   const { project } = r;
-  const name = project.framework === "vite" ? "Vite + React" : "Next.js App Router";
+  const name = projectName(project);
   console.log(`
-Agentic UI toolbar: set up a ${name} app in ${project.appDir}
+Agentic UI toolbar: set up ${/^[AEIOU]/.test(name) ? "an" : "a"} ${name} app in ${project.appDir}
 `);
   for (const c of r.changes) console.log(`  ${c.action.padEnd(9)} ${c.file}${c.note ? `  (${c.note})` : ""}`);
   if (r.manual.length > 0) {
@@ -700,7 +837,7 @@ Agentic UI toolbar: set up a ${name} app in ${project.appDir}
   const config = r.changes.find((c) => /^agentic-ui\.config\./.test(c.file))?.file ?? "agentic-ui.config";
   console.log(`
 Next:
-  1. Build for staging: APP_ENV=staging ${project.framework === "vite" ? "vite build (or vite build --mode staging)" : "next build"}.
+  1. Build for staging: ${stagingBuild(project)}.
   2. Open the staging site with ?feedback=on, press Alt+Shift+A and click an element.
      Notes has the download buttons; ?feedback=off hides the toolbar again.
   3. A production build contains none of it. It's also in development (npm run dev).

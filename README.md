@@ -7,7 +7,7 @@ One install has everything: the toolbar, its build plugin for Vite, Next.js and 
 ## 1. Install
 
 ```sh
-npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.2.1"
+npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.4.0"
 ```
 
 Pin the tag so `npm ci` stays reproducible. pnpm and yarn take the same spec. For a private repository, the machine (and CI) needs git access to it.
@@ -20,24 +20,39 @@ In your app's folder (the one with `package.json`):
 npx agentic-ui init
 ```
 
-For a React app on Vite or the Next.js App Router, it:
+It sets up these apps:
 
-- writes `agentic-ui.config.ts`: which builds get the toolbar, and what it does;
-- adds the build plugin to `vite.config` or `next.config`;
-- writes `agentic-ui.start.ts`, and loads it from your entry (Vite) or a client component in the root layout (Next.js), only in builds whose config has the toolbar.
+| App | What init does |
+|---|---|
+| React, Vue or Svelte on **Vite** | adds the build plugin to `vite.config`, loads the toolbar from your entry (`src/main.ts`) |
+| React on the **Next.js App Router** | wraps `next.config` with the build plugin, renders a small client component in the root layout |
+| **Angular CLI** | sets the environment per build configuration in `angular.json` (adding a `staging` one if there's none), loads the toolbar from `src/main.ts` |
 
-What it can't edit safely, it lists as a step to do by hand. Running it again changes nothing.
+Each gets `agentic-ui.config.ts` (which builds get the toolbar, and what it does) and `agentic-ui.start.ts` (starts it with the right adapter). The toolbar is only loaded in builds whose config has it. What init can't edit safely, it lists as a step to do by hand. Running it again changes nothing.
+
+SvelteKit, Nuxt and the Next.js Pages Router aren't set up by init yet; see *Setting it up by hand*.
 
 ## 3. Build for staging
 
 ```sh
-APP_ENV=staging npm run build        # Next.js, or any setup
-vite build --mode staging            # Vite, alternatively
+APP_ENV=staging npm run build          # Next.js, or any setup with the build plugin
+vite build --mode staging              # Vite, alternatively
+ng build --configuration staging       # Angular CLI
 ```
 
 Open the staging site with `?feedback=on`. Press **Alt+Shift+A**, click an element, write a note. **Notes** lists them, with the download buttons. `?feedback=off` hides the toolbar again in that browser.
 
 A plain production build has none of it: search its output for `agentic-ui-toolbar` and you'll find nothing.
+
+## Flows and the page's problems
+
+**Problems.** The toolbar catches the page's errors (including `console.error` and unhandled promise rejections), console warnings, and requests that failed or answered 400 and up. They're counted on the bar as they happen. Click a counter for the list, tick the ones that matter and click **Make notes**: each becomes a note with the message, file and line, page and time. Every note also lists the errors and failed requests of the last few minutes. Only the message, file and line, and a request's method, address (without its query string) and status are kept: never bodies or headers.
+
+**Flow.** Click **Flow**, use the app, and add notes as you go: each becomes a numbered step. The page's problems are logged in between. Click again to stop, give it a title and **Save as a note**. The flow is added to Notes (so it's in every download), and `flow-…-replay.html` downloads with it: one file that replays the page in any browser, with the steps and problems marked on its timeline.
+
+The replay records the page itself (its DOM, with rrweb), not the screen: no sharing prompt, nothing outside the page. Typed values are masked, and `privacy.mask` elements show as grey boxes. A flow carries on across page loads in the same tab, for up to 30 minutes. The recorder loads when Flow starts and the player when a flow is saved, so pages where nobody records don't carry them.
+
+`features: { flow: { replay: false } }` keeps flows to steps and problems; `flow: false`, `console: false` and `network: false` turn the parts off.
 
 ## The config
 
@@ -50,6 +65,7 @@ export default defineConfig({
   environments: ['development', 'staging'],
   // access: { mode: 'passcode' },   // default outside development: only after ?feedback=on
   features: { screenshots: true, sourceInfo: true },
+  // features: { flow: { replay: false }, console: true, network: true },
   // fields: { types: ['Bug', 'Change'], severities: ['Blocker', 'Major', 'Minor'] },
   // privacy: { mask: ['[data-private]'] },
 });
@@ -113,12 +129,34 @@ export function start() {
 if (typeof __AGENTIC_UI__ !== 'undefined' && __AGENTIC_UI__) void import('./agentic-ui.start').then((m) => m.start());
 ```
 
-In Next.js, put that in a `useEffect` of a `'use client'` component rendered inside `<body>`.
+In Next.js, put that in a `useEffect` of a `'use client'` component rendered inside `<body>`. In SvelteKit, put it in `src/hooks.client.ts`; in Nuxt, in a client plugin (`plugins/agentic-ui.client.ts`), with `agenticUI()` in `nuxt.config`'s `vite.plugins`.
+
+Use the adapter for your UI library after `attributes()`: `react`, `vue` or `svelte` from `@agentic-ui/toolbar/react`, `/vue` or `/svelte`.
+
+**Angular CLI** has no plugin hook, so it works differently: `angular.json` sets `"define": { "__AGENTIC_UI_ENV__": "'staging'" }` in a configuration (`"''"` in the build's options, so production has none), the entry loads `./agentic-ui.start` when `__AGENTIC_UI_ENV__` is set, and the start module reads the config in the page:
+
+```ts
+import { resolveConfig, start as startToolbar } from '@agentic-ui/toolbar';
+import { angular } from '@agentic-ui/toolbar/angular';
+import { clipboard } from '@agentic-ui/toolbar/clipboard';
+import uiConfig from '../agentic-ui.config';
+
+declare const __AGENTIC_UI_ENV__: string;
+
+export function start() {
+  const { config, errors } = resolveConfig({ config: uiConfig, env: { AGENTIC_UI_ENV: __AGENTIC_UI_ENV__ } });
+  if (errors.length) { console.error(errors.join('\n')); return null; }
+  return startToolbar(config, { adapters: [angular()], handlers: [clipboard()] });
+}
+```
+
+Notes name Angular components and their files when the staging configuration leaves scripts unminified (`"optimization": { "scripts": false, "styles": true, "fonts": true }`), which the `staging` configuration init adds does. On Angular, `AGENTIC_UI_*` variables don't apply, `access.mode: 'passcode'` isn't available, and config mistakes show in the browser console instead of stopping the build.
 
 ## Good to know
 
 - **Access isn't security.** `?feedback=on` and the passcode keep casual visitors out, but anything checked in the page can be got round. Put staging behind a login if it holds anything private. Nothing in the config may be secret: it ends up in the page.
-- **Notes stay in the tester's browser** (localStorage) until downloaded or copied. Sending them to Jira, Azure DevOps, GitHub and others isn't in this package yet.
+- **Notes stay in the tester's browser** (localStorage, and IndexedDB for a flow's replay until it's saved) until downloaded or copied. Sending them to Jira, Azure DevOps, GitHub and others isn't in this package yet.
 - **Screenshots are drawn from the page**, with no browser prompt. They're close but not pixel-exact; images from other sites without CORS can come out blank. Form fields and `privacy.mask` elements are painted over.
-- **Not in this package yet:** flow recording, replay, console errors and failed requests in notes, Improve, and the Claude Code bridge (that's the full `@agentic-ui/cli`). Turning them on warns at build time that they have no effect.
+- **A replay shows the page's text as it was.** Typed values are masked, but text on the page isn't: add `privacy.mask` selectors for anything testers' replays mustn't carry.
+- **Not in this package yet:** keeping the last minutes of activity (`features.replay`), Improve, and the Claude Code bridge (that's the full `@agentic-ui/cli`). Turning them on warns at build time that they have no effect.
 - **Docker:** if `node_modules` lives in a container volume, install inside the container too.

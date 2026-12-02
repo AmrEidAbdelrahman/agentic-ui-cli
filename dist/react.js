@@ -1,7 +1,7 @@
 import {
   isLibraryPath,
   toProjectPath
-} from "./chunk-TNRUERDF.js";
+} from "./chunk-CUF6J4OV.js";
 
 // packages/adapter-react/src/fiber.ts
 var COMPONENT_TAGS = /* @__PURE__ */ new Set([0, 1, 2, 11, 14, 15]);

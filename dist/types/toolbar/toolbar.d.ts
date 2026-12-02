@@ -1,4 +1,5 @@
 import { type ImproveDraft, type TeamRules, type Adapter, type Annotation, type Handler, type Rect, type Target, type TeamAction, type TeamActionResult, type TeamNote, type TeamStatusList, type FlowCounts, type FlowEvent } from '../core/index.js';
+import { type PageProblem } from './problems.js';
 import { type Settings, type ToolbarStorage } from './store.js';
 export interface InitOptions {
     adapters?: Adapter[];
@@ -74,6 +75,12 @@ export interface InitOptions {
     afterSave?(a: Annotation, values: NoteFieldValues, toolbar: ToolbarController): void;
     /** Records the page as a video. Without it, there is no Flow button. */
     flow?: FlowHost;
+    /**
+     * The page's errors, warnings and failed requests, caught as they happen: counted on the
+     * bar, listed to pick from, and made into notes. Without it, problems are only counted
+     * while a flow records (FlowHost.events).
+     */
+    problems?: ProblemsHost;
     /**
      * Picks, releases or moves on a teammate's note in the tracker it was filed to (Jira, Azure
      * DevOps): start, review (deployed), resolve, and reopen with `opts.reason` and, when the
@@ -163,6 +170,19 @@ export interface FlowHost {
     replay?: {
         on: boolean;
     };
+    /** False when a flow has no video: its steps and the page's problems, and maybe a page replay. Default true. */
+    video?: boolean;
+    /** No video, but the page is recorded as a replay (the npm toolbar): for the wording. */
+    pageReplay?: boolean;
+}
+/** The page's problems, offered as a list to pick from and make into notes (InitOptions.problems). */
+export interface ProblemsHost {
+    /** Every problem kept, oldest first. */
+    list(): PageProblem[];
+    /** Called after each new problem. Returns the unsubscribe. */
+    subscribe(fn: () => void): () => void;
+    /** Adds the host's extras (e.g. build info) to a note made from a problem. */
+    prepare?(a: Annotation): Promise<Annotation>;
 }
 /** One place a recorded flow can be sent. */
 export interface FlowSend {
@@ -273,6 +293,8 @@ export interface ToolbarController {
     flowStopped(rec: FlowRecording, message?: string, opts?: {
         waiting?: number;
     }): void;
+    /** Adds notes made elsewhere, e.g. a recorded flow saved as a note. */
+    addNotes(notes: Annotation[]): void;
     destroy(): void;
 }
 /** Bumped when the marker's meaning changes. */
@@ -393,6 +415,8 @@ export declare class Toolbar implements ToolbarController {
     private flowClock;
     /** The form for a recorded flow, until it's sent or discarded. */
     private flowForm;
+    /** Problems ticked in the list, by seq, to make into notes. */
+    private readonly picked;
     private readonly cleanups;
     /** Origins whose notes in the store show here too (see InitOptions.linkedOrigins). */
     private readonly linked;
@@ -407,10 +431,21 @@ export declare class Toolbar implements ToolbarController {
     destroy(): void;
     notify(message: string, error?: boolean): void;
     setFlow(run: FlowRun | null): void;
+    addNotes(notes: Annotation[]): void;
+    /** The page's problems the counters and list are about: since the recording started, or all. */
+    private problemsNow;
+    private problemsChanged;
     setFlowCounts(counts: FlowCounts): void;
+    private bumpCounts;
     private openProblems;
     private loadProblems;
     private renderProblems;
+    /** The page's problems with a tick each: the ticked ones become notes. */
+    private renderPageProblems;
+    /** Problems already made into notes, by their key. */
+    private notedProblems;
+    /** One note per ticked problem, oldest first. A note made while recording is the flow's next step. */
+    private noteProblems;
     flowStopped(rec: FlowRecording, message?: string, opts?: {
         waiting?: number;
     }): void;
@@ -663,6 +698,8 @@ export declare class Toolbar implements ToolbarController {
     private renderBar;
     /** Flow: starts a recording; while recording, shows the time, stops it, and counts the page's problems. */
     private flowControls;
+    /** The error, warning and failed-request counters; `onlySome`: only the kinds there are any of. */
+    private problemCounters;
     private flowButton;
     /** The Notes button: the host's own view of the notes when it has one, else the toolbar's list. */
     private notesClicked;
@@ -677,3 +714,5 @@ export declare class Toolbar implements ToolbarController {
 export declare function formatClock(ms: number): string;
 /** 3_400_000 → "3.2 MB". */
 export declare function formatBytes(n: number): string;
+/** A note's comment for a problem: what, where, when and how often. */
+export declare function problemComment(p: PageProblem): string;

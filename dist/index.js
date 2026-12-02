@@ -13,16 +13,18 @@ import {
   filedToDelete,
   filedUnlinked,
   findText,
+  flowNote,
   isUnsent,
   missingSections,
   onPage,
   pageInfo,
   relocate,
+  sanitizeUrl,
   screenshotsOf,
   severityLabel,
   textTarget,
   toMarkdown
-} from "./chunk-TNRUERDF.js";
+} from "./chunk-CUF6J4OV.js";
 
 // packages/toolbar/src/dom.ts
 var PROPERTIES = /* @__PURE__ */ new Set(["value", "checked", "disabled", "selected", "textContent"]);
@@ -51,6 +53,231 @@ function place(el, x, y, w, hgt) {
   el.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
   if (w !== void 0) el.style.width = `${Math.max(0, Math.round(w))}px`;
   if (hgt !== void 0) el.style.height = `${Math.max(0, Math.round(hgt))}px`;
+}
+
+// packages/toolbar/src/problems.ts
+var STORE_KEY = "agentic-ui:problems";
+var KEEP = 300;
+var REPEAT_MS = 1e3;
+var clean = (message) => message.replace(/\s+/g, " ").trim().slice(0, 300);
+function where(file, line) {
+  if (!file) return void 0;
+  try {
+    const u = new URL(file, location.href);
+    const name = u.pathname.split("/").filter(Boolean).pop() ?? u.pathname;
+    return line ? `${name}:${line}` : name;
+  } catch {
+    return void 0;
+  }
+}
+function describe(v) {
+  if (v instanceof Error) {
+    const m = /\(?((?:https?|webpack|file):[^\s)]+?):(\d+):\d+\)?/.exec(v.stack ?? "");
+    return { message: `${v.name}: ${v.message}`, ...m ? { source: where(m[1], Number(m[2])) } : {} };
+  }
+  if (typeof v === "string") return { message: v };
+  try {
+    return { message: JSON.stringify(v) ?? String(v) };
+  } catch {
+    return { message: String(v) };
+  }
+}
+function shortUrl(url) {
+  let s;
+  try {
+    s = sanitizeUrl(new URL(url, location.href).href);
+  } catch {
+    return url.slice(0, 200);
+  }
+  return (s.startsWith(location.origin) ? s.slice(location.origin.length) || "/" : s).slice(0, 200);
+}
+function load() {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(STORE_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((p) => p && typeof p.seq === "number" && typeof p.message === "string") : [];
+  } catch {
+    return [];
+  }
+}
+var LOG = "__agenticUIProblems";
+function watchProblems(opts) {
+  var _a;
+  const g = globalThis;
+  const running = g[LOG];
+  if (running) return running;
+  const problems = load();
+  let seq = ((_a = problems.at(-1)) == null ? void 0 : _a.seq) ?? 0;
+  const listeners = /* @__PURE__ */ new Set();
+  const undo = [];
+  let saveTimer;
+  const save2 = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try {
+        sessionStorage.setItem(STORE_KEY, JSON.stringify(problems));
+      } catch {
+      }
+    }, 300);
+  };
+  let adding = false;
+  const add = (kind, message, source, request) => {
+    if (adding) return;
+    const text = clean(message);
+    if (!text) return;
+    adding = true;
+    try {
+      const now = Date.now();
+      const last = problems.at(-1);
+      if (last && last.kind === kind && last.message === text && last.source === source && now - last.at <= REPEAT_MS) {
+        last.count++;
+        last.at = now;
+      } else {
+        problems.push({ seq: ++seq, at: now, kind, message: text, ...source ? { source } : {}, ...request ? { request } : {}, page: location.pathname, count: 1 });
+        if (problems.length > KEEP) problems.shift();
+      }
+      save2();
+      for (const fn of listeners) {
+        try {
+          fn();
+        } catch {
+        }
+      }
+    } finally {
+      adding = false;
+    }
+  };
+  const failed = (method, url, status, why) => {
+    const u = shortUrl(url);
+    add("network", `${method} ${u} ${status ?? `failed${why ? `: ${why}` : ""}`}`, void 0, { method, url: u, status });
+  };
+  if (opts.console || opts.network) {
+    const onError = (e) => {
+      if (!(e instanceof ErrorEvent)) {
+        if (!opts.network) return;
+        const el = e.target;
+        const url = el && (el.currentSrc || el.src || el.href);
+        if (url && typeof url === "string") failed("GET", url, null, `${el.tagName.toLowerCase()} didn't load`);
+        return;
+      }
+      if (!opts.console) return;
+      const d = e.error ? describe(e.error) : { message: e.message };
+      add("error", d.message, d.source ?? where(e.filename, e.lineno));
+    };
+    addEventListener("error", onError, true);
+    undo.push(() => removeEventListener("error", onError, true));
+  }
+  if (opts.console) {
+    const onRejection = (e) => {
+      const d = describe(e.reason);
+      add("error", `Unhandled promise rejection: ${d.message}`, d.source);
+    };
+    addEventListener("unhandledrejection", onRejection);
+    undo.push(() => removeEventListener("unhandledrejection", onRejection));
+    const error = console.error;
+    const warn = console.warn;
+    console.error = function(...args) {
+      try {
+        const first = args.find((a) => a instanceof Error);
+        const d = first ? describe(first) : { message: args.map((a) => describe(a).message).join(" ") };
+        add("error", d.message, d.source);
+      } catch {
+      }
+      return error.apply(this, args);
+    };
+    console.warn = function(...args) {
+      try {
+        add("warning", args.map((a) => describe(a).message).join(" "));
+      } catch {
+      }
+      return warn.apply(this, args);
+    };
+    undo.push(() => {
+      console.error = error;
+      console.warn = warn;
+    });
+  }
+  if (opts.network) {
+    const originalFetch = window.fetch;
+    window.fetch = async function(...args) {
+      const [input, init2] = args;
+      let method = "GET";
+      let url = "";
+      try {
+        method = ((init2 == null ? void 0 : init2.method) ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+        url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      } catch {
+      }
+      try {
+        const res = await originalFetch.apply(this, args);
+        if (res.status >= 400) failed(method, url, res.status);
+        return res;
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === "AbortError")) failed(method, url, null, err instanceof Error ? err.message : void 0);
+        throw err;
+      }
+    };
+    const proto = XMLHttpRequest.prototype;
+    const open = proto.open;
+    const send = proto.send;
+    const info = /* @__PURE__ */ new WeakMap();
+    proto.open = function(...args) {
+      try {
+        info.set(this, { method: String(args[0]).toUpperCase(), url: String(args[1]) });
+      } catch {
+      }
+      return open.apply(this, args);
+    };
+    proto.send = function(...args) {
+      let aborted = false;
+      this.addEventListener("abort", () => {
+        aborted = true;
+      });
+      this.addEventListener("loadend", () => {
+        const i = info.get(this);
+        if (!i || aborted) return;
+        if (this.status >= 400) failed(i.method, i.url, this.status);
+        else if (this.status === 0) failed(i.method, i.url, null);
+      });
+      return send.apply(this, args);
+    };
+    undo.push(() => {
+      window.fetch = originalFetch;
+      proto.open = open;
+      proto.send = send;
+    });
+  }
+  const log = {
+    list: () => problems.slice(),
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    dispose() {
+      for (const fn of undo.splice(0)) fn();
+      listeners.clear();
+      clearTimeout(saveTimer);
+      if (g[LOG] === log) delete g[LOG];
+    }
+  };
+  g[LOG] = log;
+  return log;
+}
+var NO_PROBLEMS = { error: 0, warning: 0, network: 0 };
+function problemCounts(list2) {
+  const c = { ...NO_PROBLEMS };
+  for (const p of list2) c[p.kind] += p.count;
+  return c;
+}
+function flowEvents(list2, startedAt) {
+  return list2.filter((p) => p.at >= startedAt).map((p) => ({
+    t: p.at - startedAt,
+    kind: p.kind,
+    message: p.message,
+    count: p.count,
+    ...p.source ? { source: p.source } : {},
+    ...p.request ? { request: p.request } : {},
+    page: p.page
+  }));
 }
 
 // packages/toolbar/src/icons.ts
@@ -411,6 +638,10 @@ svg { flex: none; display: block; }
 .problem-row .msg { font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .problem-row .src { color: var(--muted); font: 11px/1.5 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .problem-row .times { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.problem-row.pick { grid-template-columns: 16px 52px 14px 1fr auto; cursor: pointer; }
+.problem-row.pick input { margin: 2px 0 0; accent-color: var(--accent); }
+.problem-row.noted { cursor: default; }
+.problem-row.noted .msg { color: var(--muted); }
 /* A flow's step: its number in a red ring, so it reads apart from ordinary notes. */
 .pin.step { box-shadow: 0 0 0 2.5px var(--danger), 0 3px 10px rgba(0, 0, 0, 0.25); }
 .flow-steps { display: flex; gap: 8px; margin: 0; font-size: 12.5px; color: var(--muted); }
@@ -1285,6 +1516,8 @@ var Toolbar = class {
   flowClock = null;
   /** The form for a recorded flow, until it's sent or discarded. */
   flowForm = null;
+  /** Problems ticked in the list, by seq, to make into notes. */
+  picked = /* @__PURE__ */ new Set();
   cleanups = [];
   /** Origins whose notes in the store show here too (see InitOptions.linkedOrigins). */
   linked;
@@ -1393,6 +1626,10 @@ var Toolbar = class {
       clearInterval(this.flowTimer);
       clearTimeout(this.bumpTimer);
     });
+    if (options.problems) {
+      this.cleanups.push(options.problems.subscribe(() => this.problemsChanged()));
+      this.flowCounts = problemCounts(options.problems.list());
+    }
     if ((_b = options.flow) == null ? void 0 : _b.running) this.setFlow(options.flow.running);
     void this.store.ready.then(() => this.connectHandlers());
     this.refreshAvailability();
@@ -1455,15 +1692,35 @@ var Toolbar = class {
   }
   setFlow(run) {
     this.flowRun = run;
-    this.flowCounts = (run == null ? void 0 : run.counts) ?? { error: 0, warning: 0, network: 0 };
+    this.flowCounts = this.problemsNow() ? problemCounts(this.problemsNow()) : (run == null ? void 0 : run.counts) ?? { error: 0, warning: 0, network: 0 };
     this.flowBumped.clear();
     clearInterval(this.flowTimer);
     if (run) this.flowTimer = setInterval(() => this.tickFlow(), 1e3);
-    if (!run && this.panel === "problems") this.panel = "none";
+    if (!run && this.panel === "problems" && !this.options.problems) this.panel = "none";
     this.render();
+  }
+  addNotes(notes) {
+    for (const a of notes) this.store.add(a);
+  }
+  /** The page's problems the counters and list are about: since the recording started, or all. */
+  problemsNow() {
+    const host = this.options.problems;
+    if (!host) return null;
+    const all = host.list();
+    const run = this.flowRun;
+    return run ? all.filter((p) => p.at >= run.startedAt) : all;
+  }
+  problemsChanged() {
+    const now = this.problemsNow();
+    if (!now) return;
+    this.bumpCounts(problemCounts(now));
+    if (this.panel === "problems") this.render();
   }
   setFlowCounts(counts) {
     if (!this.flowRun) return;
+    this.bumpCounts(counts);
+  }
+  bumpCounts(counts) {
     const before = this.flowCounts;
     const up = Object.keys(counts).filter((k) => counts[k] > before[k]);
     if (up.length === 0) return;
@@ -1482,6 +1739,10 @@ var Toolbar = class {
     }
     this.panel = "problems";
     this.problems = { kind, list: this.problems.list };
+    if (this.options.problems) {
+      this.render();
+      return;
+    }
     this.render();
     void this.loadProblems();
   }
@@ -1492,6 +1753,10 @@ var Toolbar = class {
     if (this.panel === "problems") this.render();
   }
   renderProblems(panel) {
+    if (this.options.problems) {
+      this.renderPageProblems(panel);
+      return;
+    }
     const { kind, list: list2 } = this.problems;
     panel.append(this.panelHead("Problems while recording"));
     const tabs = h("div", { class: "problem-tabs", role: "tablist" });
@@ -1534,6 +1799,138 @@ var Toolbar = class {
       ));
     }
     panel.append(rows);
+  }
+  /** The page's problems with a tick each: the ticked ones become notes. */
+  renderPageProblems(panel) {
+    const { kind } = this.problems;
+    const run = this.flowRun;
+    const all = this.problemsNow() ?? [];
+    const counts = problemCounts(all);
+    panel.append(this.panelHead(run ? "Problems while recording" : "Problems on this site"));
+    const tabs = h("div", { class: "problem-tabs", role: "tablist" });
+    for (const k of ["all", "error", "warning", "network"]) {
+      const n2 = k === "all" ? counts.error + counts.warning + counts.network : counts[k];
+      tabs.append(h("button", {
+        class: `btn sm${kind === k ? " on" : ""}`,
+        role: "tab",
+        "aria-selected": String(kind === k),
+        onclick: () => {
+          this.problems.kind = k;
+          this.render();
+        }
+      }, k === "all" ? "All" : PROBLEM_LABEL[k].title, h("span", { class: "count" }, n2)));
+    }
+    panel.append(tabs);
+    const shown = all.filter((e) => kind === "all" || e.kind === kind);
+    const noted = this.notedProblems();
+    for (const seq of [...this.picked]) if (!all.some((p) => p.seq === seq) || noted.has(problemKey(all.find((p) => p.seq === seq)))) this.picked.delete(seq);
+    if (shown.length === 0) {
+      panel.append(h("div", { class: "empty" }, h("strong", {}, "Nothing so far"), h("span", {}, "Errors, warnings and failed requests show up here as they happen.")));
+      return;
+    }
+    const rows = h("div", { class: "list problem-list" });
+    for (const e of shown.slice().reverse()) {
+      const done2 = noted.has(problemKey(e));
+      const box = h("input", {
+        type: "checkbox",
+        "data-problem": String(e.seq),
+        checked: this.picked.has(e.seq),
+        disabled: done2,
+        "aria-label": done2 ? "Already a note" : "Make a note of this",
+        onchange: (ev) => {
+          if (ev.target.checked) this.picked.add(e.seq);
+          else this.picked.delete(e.seq);
+          this.render();
+        }
+      });
+      rows.append(h(
+        "label",
+        { class: `problem-row pick k-${e.kind}${done2 ? " noted" : ""}` },
+        box,
+        h("span", { class: "at" }, run ? formatClock(Math.max(0, e.at - run.startedAt)) : timeOfDay(e.at)),
+        icon(PROBLEM_LABEL[e.kind].icon, 13),
+        h(
+          "div",
+          { class: "what" },
+          h("div", { class: "msg", title: e.message }, e.message),
+          e.source || e.page ? h("div", { class: "src" }, [e.source, e.page].filter(Boolean).join(" \xB7 ")) : null
+        ),
+        done2 ? h("span", { class: "times" }, "Noted") : e.count > 1 ? h("span", { class: "times" }, `\xD7${e.count}`) : null
+      ));
+    }
+    panel.append(rows);
+    const open = shown.filter((e) => !noted.has(problemKey(e)));
+    const n = this.picked.size;
+    panel.append(h(
+      "div",
+      { class: "panel-foot" },
+      open.length ? h("button", {
+        class: "btn sm ghost",
+        "data-action": "pick-problems",
+        onclick: () => {
+          const every = open.every((e) => this.picked.has(e.seq));
+          for (const e of open) {
+            if (every) this.picked.delete(e.seq);
+            else this.picked.add(e.seq);
+          }
+          this.render();
+        }
+      }, open.every((e) => this.picked.has(e.seq)) ? "Clear" : "Select all") : h("span"),
+      h("button", {
+        class: "btn sm primary",
+        "data-action": "note-problems",
+        disabled: n === 0,
+        onclick: () => void this.noteProblems()
+      }, icon("notes", 14), n > 1 ? `Make ${n} notes` : "Make a note")
+    ));
+  }
+  /** Problems already made into notes, by their key. */
+  notedProblems() {
+    var _a;
+    const out = /* @__PURE__ */ new Set();
+    for (const a of this.store.all()) {
+      const p = (_a = a.extensions) == null ? void 0 : _a.problem;
+      if (p && typeof p.seq === "number" && typeof p.message === "string") out.add(problemKey(p));
+    }
+    return out;
+  }
+  /** One note per ticked problem, oldest first. A note made while recording is the flow's next step. */
+  async noteProblems() {
+    var _a;
+    const host = this.options.problems;
+    if (!host) return;
+    const list2 = host.list().filter((p) => this.picked.has(p.seq));
+    this.picked.clear();
+    const run = this.flowRun;
+    let step = run ? Math.max(0, ...this.store.all().filter((x) => {
+      var _a2;
+      return ((_a2 = x.flow) == null ? void 0 : _a2.id) === run.id;
+    }).map((x) => x.flow.step)) : 0;
+    let made = 0;
+    for (const p of list2) {
+      const page = pageInfo(window, this.registry);
+      const keep = (_a = this.options.privacy) == null ? void 0 : _a.keepUrlParams;
+      if (keep == null ? void 0 : keep.length) page.url = withParams(page.url, location.search, keep);
+      if (p.page && p.page !== location.pathname) {
+        try {
+          page.url = new URL(p.page, location.origin).href;
+          page.title = "";
+        } catch {
+        }
+      }
+      let a = createAnnotation({
+        comment: problemComment(p),
+        page,
+        target: { kind: "area", rect: { x: 0, y: 0, width: innerWidth, height: innerHeight }, elements: [] },
+        extensions: { problem: { ...p } }
+      });
+      if (run && p.at >= run.startedAt) a = { ...a, flow: { id: run.id, step: ++step, t: p.at - run.startedAt } };
+      if (host.prepare) a = await host.prepare(a).catch(() => a);
+      this.store.add(a);
+      made++;
+    }
+    this.render();
+    if (made) this.toast(made === 1 ? "Made a note of it. It's in Notes." : `Made ${made} notes. They're in Notes.`);
   }
   flowStopped(rec, message, opts) {
     this.setFlow(null);
@@ -1619,7 +2016,7 @@ var Toolbar = class {
     const sends = this.flowSends();
     const busy = f.busy !== null;
     const sent = f.filed.some(Boolean);
-    const length = f.rec.durationMs !== void 0 ? `${formatClock(f.rec.durationMs)} \xB7 ` : "";
+    const length = f.rec.durationMs !== void 0 ? `${formatClock(f.rec.durationMs)}${f.rec.bytes ? " \xB7 " : ""}` : "";
     const steps = this.store.all().filter((a) => {
       var _a;
       return ((_a = a.flow) == null ? void 0 : _a.id) === f.rec.id;
@@ -1636,22 +2033,22 @@ var Toolbar = class {
     panel.append(h(
       "div",
       { class: "panel-head" },
-      h("h2", {}, icon("record", 15), sent ? "Flow sent" : f.rec.kept ? "Replay made" : "Flow recorded", h("span", { class: "sub" }, `${length}${formatBytes(f.rec.bytes)}`)),
+      h("h2", {}, icon("record", 15), sent ? sends.every((x) => /^Save/.test(x.label)) ? "Flow saved" : "Flow sent" : f.rec.kept ? "Replay made" : "Flow recorded", h("span", { class: "sub" }, `${length}${f.rec.bytes ? formatBytes(f.rec.bytes) : ""}`)),
       sent ? h("button", { class: "btn icon sm ghost", "aria-label": "Close", onclick: () => this.closeFlowForm() }, icon("x", 14)) : null
     ));
     if (sent) {
-      const done = f.filed.filter((r) => !!r);
+      const done2 = f.filed.filter((r) => !!r);
       const others = sends.map((send, i) => ({ send, i })).filter(({ i }) => !f.filed[i] && f.canSend[i] !== false);
       panel.append(h(
         "div",
         { class: "flow-body" },
-        ...done.map((r) => h("p", { class: "flow-done", role: "status" }, icon("check", 15), r.message)),
+        ...done2.map((r) => h("p", { class: "flow-done", role: "status" }, icon("check", 15), r.message)),
         f.error ? h("p", { class: "flow-error", role: "alert" }, f.error) : null,
         h(
           "div",
           { class: "flow-actions" },
-          ...done.filter((r) => r.link).map((r) => h("a", { class: "btn sm primary", href: r.link, target: "_blank", rel: "noopener noreferrer", "data-action": "open-flow-issue" }, r.key ? `Open ${r.key}` : "Open")),
-          done.every((r) => r.recordingKept) && host.watch ? h("button", { class: "btn sm", "data-action": "watch-flow", onclick: () => host.watch(f.rec) }, f.rec.kept ? "Download the replay" : "Download the video") : null,
+          ...done2.filter((r) => r.link).map((r) => h("a", { class: "btn sm primary", href: r.link, target: "_blank", rel: "noopener noreferrer", "data-action": "open-flow-issue" }, r.key ? `Open ${r.key}` : "Open")),
+          done2.every((r) => r.recordingKept) && host.watch ? h("button", { class: "btn sm", "data-action": "watch-flow", onclick: () => host.watch(f.rec) }, f.rec.kept || host.video === false ? "Download the replay" : "Download the video") : null,
           ...others.map(({ send, i }) => sendButton(send, i, false, send.label.replace(/^Send/, "Also send")))
         )
       ));
@@ -1704,7 +2101,8 @@ var Toolbar = class {
       h(
         "div",
         { class: "flow-side" },
-        host.watch ? h("button", { class: "btn sm ghost", "data-action": "watch-flow", disabled: busy, onclick: () => host.watch(f.rec) }, "Watch") : null,
+        // Nothing to watch when the recording came out empty (or had no video).
+        host.watch && (f.rec.bytes > 0 || f.rec.kept) ? h("button", { class: "btn sm ghost", "data-action": "watch-flow", disabled: busy, onclick: () => host.watch(f.rec) }, "Watch") : null,
         host.discard ? h("button", { class: "btn sm ghost danger", "data-action": "discard-flow", disabled: busy, onclick: () => void this.discardFlow() }, "Discard") : null,
         f.waiting && host.discardAll ? h("button", { class: "btn sm ghost danger", "data-action": "discard-all-flows", disabled: busy, onclick: () => void this.discardAllFlows() }, `Discard all (${f.waiting + 1})`) : null
       ),
@@ -2483,24 +2881,24 @@ var Toolbar = class {
     p.improve = { state: "updating", run: (((_b = p.improve) == null ? void 0 : _b.run) ?? 0) + 1 };
     this.renderPopover();
     const errors = [];
-    const done = [];
+    const done2 = [];
     for (const { hd, url } of targets) {
       try {
         const r = await hd.refile([next], { toMarkdown }, { [a.id]: a.report });
-        if (r.ok) done.push(linkLabel(url));
+        if (r.ok) done2.push(linkLabel(url));
         else errors.push(r.message ?? `Couldn't update ${linkLabel(url)}.`);
       } catch (e) {
         errors.push(e instanceof Error ? e.message : String(e));
       }
     }
-    if (done.length) this.store.update(a.id, { report });
+    if (done2.length) this.store.update(a.id, { report });
     if (this.pending === p) {
       p.improve = void 0;
       p.report = void 0;
       this.renderPopover();
     }
     if (errors.length) this.toast(errors.join(" "), true);
-    else this.toast(`Updated ${done.join(" and ")} with the improved ticket.`);
+    else this.toast(`Updated ${done2.join(" and ")} with the improved ticket.`);
   }
   /** Drafts the ticket fields with the model; the popover shows the draft to confirm. */
   async improve(text, clarified) {
@@ -3031,7 +3429,7 @@ var Toolbar = class {
       closes: !!hd.unfileCloses
     }));
     const records = parts.flatMap((x) => x.records);
-    const where = [...new Set(parts.map((x) => x.where))].join(" and ");
+    const where2 = [...new Set(parts.map((x) => x.where))].join(" and ");
     const words = unfileWords(parts);
     const both = h("button", {
       class: "btn sm danger-solid",
@@ -3060,7 +3458,7 @@ var Toolbar = class {
           onclick: () => {
             this.store.remove([a.id]);
             this.closePopover();
-            this.toast(`Deleted the note. ${records.join(", ")} stays in ${where}.`);
+            this.toast(`Deleted the note. ${records.join(", ")} stays in ${where2}.`);
           }
         }, words.keep),
         h("span", { class: "spacer" }),
@@ -3506,12 +3904,12 @@ var Toolbar = class {
   quickCheck(t) {
     var _a, _b, _c, _d, _e, _f, _g;
     if (!this.options.teamAction || !t.stage || !((_a = t.yours) == null ? void 0 : _a.assignee) && !((_b = t.yours) == null ? void 0 : _b.reporter)) return null;
-    const done = t.done || t.stage === "done";
+    const done2 = t.done || t.stage === "done";
     const review = t.stage === "review";
-    const act = done ? null : ((_c = t.yours) == null ? void 0 : _c.assignee) && !review ? "review" : ((_d = t.yours) == null ? void 0 : _d.reporter) ? "resolve" : null;
+    const act = done2 ? null : ((_c = t.yours) == null ? void 0 : _c.assignee) && !review ? "review" : ((_d = t.yours) == null ? void 0 : _d.reporter) ? "resolve" : null;
     const busy = this.teamBusy === t.key;
-    const fill = done ? "full" : review ? "half" : "empty";
-    const label = done ? `${t.key} is done` : act === "review" ? `Mark deployed: move ${t.key} to review${((_e = t.yours) == null ? void 0 : _e.reporter) ? ", then check it here" : `, so ${((_f = t.reporter) == null ? void 0 : _f.name) ?? "its reporter"} can check it`}` : act === "resolve" ? review ? `Mark resolved: the fix works, move ${t.key} to Done` : `Mark resolved: it's fixed already, move ${t.key} to Done without review` : `${t.key} is deployed. Waiting for ${((_g = t.reporter) == null ? void 0 : _g.name) ?? "its reporter"} to check it`;
+    const fill = done2 ? "full" : review ? "half" : "empty";
+    const label = done2 ? `${t.key} is done` : act === "review" ? `Mark deployed: move ${t.key} to review${((_e = t.yours) == null ? void 0 : _e.reporter) ? ", then check it here" : `, so ${((_f = t.reporter) == null ? void 0 : _f.name) ?? "its reporter"} can check it`}` : act === "resolve" ? review ? `Mark resolved: the fix works, move ${t.key} to Done` : `Mark resolved: it's fixed already, move ${t.key} to Done without review` : `${t.key} is deployed. Waiting for ${((_g = t.reporter) == null ? void 0 : _g.name) ?? "its reporter"} to check it`;
     return h("button", {
       class: `btn icon sm quick-check ${fill}`,
       type: "button",
@@ -3601,12 +3999,12 @@ var Toolbar = class {
     const change = how === "remove" ? { screenshot: void 0, moreScreenshots: void 0 } : now.screenshot ? { screenshot: now.screenshot, moreScreenshots: [...now.moreScreenshots ?? [], shot] } : { screenshot: shot, moreScreenshots: now.moreScreenshots };
     const next = { ...now, ...change };
     const targets = this.reshooters(now);
-    const done = [];
+    const done2 = [];
     const errors = [];
     for (const { hd, url } of targets) {
       try {
         const r = await hd.reshoot(next, { toMarkdown });
-        if (r.ok) done.push(linkLabel(url));
+        if (r.ok) done2.push(linkLabel(url));
         else errors.push(r.message ?? `Couldn't change the screenshot on ${linkLabel(url)}.`);
       } catch (err) {
         errors.push(err instanceof Error ? err.message : String(err));
@@ -3619,9 +4017,9 @@ var Toolbar = class {
     }
     const count = screenshotsOf(now).length;
     const what = how === "add" ? "Added a screenshot" : count > 1 ? `Removed ${count} screenshots` : "Removed the screenshot";
-    const where = done.length ? ` here and ${how === "add" ? "to" : "from"} ${done.join(" and ")}` : "";
-    if (errors.length) this.toast(`${what}${where || " on the note"}. ${errors.join(" ")}`, true);
-    else this.toast(`${what}${where}.`);
+    const where2 = done2.length ? ` here and ${how === "add" ? "to" : "from"} ${done2.join(" and ")}` : "";
+    if (errors.length) this.toast(`${what}${where2 || " on the note"}. ${errors.join(" ")}`, true);
+    else this.toast(`${what}${where2}.`);
   }
   teamButton(t, act, label, tip, primary = false) {
     return h("button", {
@@ -4259,9 +4657,9 @@ ${t.annotation.comment}`,
     const waiting = [];
     for (const a2 of this.store.all()) {
       if (!a2.ask || this.shownAsks.has(a2.ask.id)) continue;
-      const where2 = this.pinPlace(a2);
-      if (((_a = this.pending) == null ? void 0 : _a.editing) === a2.id || where2 === "here") this.shownAsks.add(a2.ask.id);
-      else waiting.push({ a: a2, where: where2 });
+      const where3 = this.pinPlace(a2);
+      if (((_a = this.pending) == null ? void 0 : _a.editing) === a2.id || where3 === "here") this.shownAsks.add(a2.ask.id);
+      else waiting.push({ a: a2, where: where3 });
     }
     const first = waiting[0];
     const key = first ? [first.a.id, first.a.ask.id, first.where, waiting.length, this.settings.position].join("|") : "";
@@ -4270,20 +4668,20 @@ ${t.annotation.comment}`,
     clear(box);
     box.hidden = !first;
     if (!first) return;
-    const { a, where } = first;
+    const { a, where: where2 } = first;
     const ask = a.ask;
     const who = agentWho(this.handlers, a);
     const permission = ask.kind === "permission";
     const n = this.store.all().findIndex((x) => x.id === a.id) + 1;
-    const side = where === "below" ? "bottom" : "top";
+    const side = where2 === "below" ? "bottom" : "top";
     box.className = `edge-alert glass ${side}${this.settings.position === `${side}-right` ? " near-dock" : ""}`;
     box.setAttribute("aria-label", permission ? `${who} needs your OK` : `${who} asks`);
-    const place2 = where === "above" ? `Note ${n}, above` : where === "below" ? `Note ${n}, below` : `Note ${n}${this.notePath(a) ? ` on ${this.notePath(a)}` : ", not showing"}`;
+    const place2 = where2 === "above" ? `Note ${n}, above` : where2 === "below" ? `Note ${n}, below` : `Note ${n}${this.notePath(a) ? ` on ${this.notePath(a)}` : ", not showing"}`;
     const open = h(
       "button",
       { class: `btn sm${permission ? "" : " primary"}`, "data-action": "show-ask", onclick: () => this.showAskNote(a, side) },
       permission ? "Show" : "Answer",
-      where === "away" ? null : h("span", { class: `ea-arrow ${side}` }, icon("chevron", 13))
+      where2 === "away" ? null : h("span", { class: `ea-arrow ${side}` }, icon("chevron", 13))
     );
     box.append(
       h("div", { class: "ea-icon" }, icon(permission ? "alert" : "sparkle", 14)),
@@ -4367,6 +4765,7 @@ ${t.annotation.comment}`,
       }, icon("cursor", 15), h("span", { class: "lbl" }, this.mode ? "Annotating" : "Annotate"))
     );
     if (this.options.flow) bar.append(...this.flowControls());
+    else bar.append(...this.problemCounters(true));
     bar.append(
       h("button", {
         class: `btn notes${this.panel === "list" ? " on" : ""}`,
@@ -4420,7 +4819,7 @@ ${t.annotation.comment}`,
     var _a;
     const button = this.flowButton();
     if (!this.flowRun) {
-      if (!((_a = this.options.flow) == null ? void 0 : _a.replay)) return [button];
+      if (!((_a = this.options.flow) == null ? void 0 : _a.replay)) return [button, ...this.problemCounters(true)];
       const open = this.panel === "flow-mode";
       const replay = this.replayWanted();
       return [button, h("button", {
@@ -4437,8 +4836,13 @@ ${t.annotation.comment}`,
         }
       }, icon("chevron", 12))];
     }
+    return [button, ...this.problemCounters(false)];
+  }
+  /** The error, warning and failed-request counters; `onlySome`: only the kinds there are any of. */
+  problemCounters(onlySome) {
+    if (onlySome && !this.options.problems) return [];
     const bumped = this.flowBumped;
-    return [button, ...["error", "warning", "network"].map((k) => {
+    return ["error", "warning", "network"].filter((k) => !onlySome || this.flowCounts[k] > 0).map((k) => {
       const n = this.flowCounts[k];
       const label = `${n} ${n === 1 ? PROBLEM_LABEL[k].one : PROBLEM_LABEL[k].many}`;
       return h("button", {
@@ -4448,9 +4852,10 @@ ${t.annotation.comment}`,
         "data-tip": label,
         onclick: () => this.openProblems(k)
       }, icon(PROBLEM_LABEL[k].icon, 14), h("span", { class: "n" }, n));
-    })];
+    });
   }
   flowButton() {
+    var _a, _b;
     const recording = !!this.flowRun;
     this.flowClock = null;
     if (!recording) {
@@ -4460,7 +4865,7 @@ ${t.annotation.comment}`,
         "data-action": "flow",
         disabled: this.flowBusy || waiting,
         "aria-label": this.flowBusy ? "Flow: starting\u2026" : "Record a flow",
-        title: waiting ? "Send or discard the recorded flow first." : `Record a flow: a video of this tab${this.replayWanted() ? " and a replay of the page" : ""} while you click through it. Press again to stop.`,
+        title: waiting ? "Send or discard the recorded flow first." : ((_a = this.options.flow) == null ? void 0 : _a.video) === false ? `Record a flow: ${this.options.flow.pageReplay ? "a replay of this page (typed values masked) while you click through it. " : ""}Each note you add becomes a numbered step, with the page's errors and failed requests in between. Press again to stop.` : `Record a flow: a video of this tab${this.replayWanted() ? " and a replay of the page" : ""} while you click through it. Press again to stop.`,
         onclick: () => void this.toggleFlow()
       }, this.flowBusy ? h("span", { class: "spinner" }) : icon("record", 15), h("span", { class: "lbl" }, "Flow"));
     }
@@ -4472,7 +4877,7 @@ ${t.annotation.comment}`,
       "aria-pressed": "true",
       disabled: this.flowBusy,
       "aria-label": this.flowBusy ? "Flow: stopping\u2026" : "Stop recording",
-      title: this.flowRun.replay ? "Recording this tab, with a replay. Press to stop." : "Recording this tab. Press to stop.",
+      title: ((_b = this.options.flow) == null ? void 0 : _b.video) === false ? `Recording a flow${this.options.flow.pageReplay ? " and a replay of the page" : ""}: notes you add are its steps. Press to stop.` : this.flowRun.replay ? "Recording this tab, with a replay. Press to stop." : "Recording this tab. Press to stop.",
       onclick: () => void this.toggleFlow()
     }, this.flowBusy ? h("span", { class: "spinner" }) : h("span", { class: "rec-dot", "aria-hidden": "true" }), clock, icon("stop", 13));
   }
@@ -4585,13 +4990,13 @@ ${t.annotation.comment}`,
         h("div", { class: "list" }, ...detached)
       );
     }
-    const done = all.filter((a) => a.status === "resolved" || a.status === "dismissed");
+    const done2 = all.filter((a) => a.status === "resolved" || a.status === "dismissed");
     const drafts = all.filter((a) => isUnsent(a)).length;
     panel.append(h(
       "div",
       { class: "panel-foot" },
       h("span", {}, drafts > 0 ? `${drafts} draft${drafts === 1 ? "" : "s"} ready to send` : "All notes sent"),
-      h("button", { class: "btn sm ghost", disabled: done.length === 0, onclick: () => this.store.remove(done.map((a) => a.id)) }, `Clear done (${done.length})`)
+      h("button", { class: "btn sm ghost", disabled: done2.length === 0, onclick: () => this.store.remove(done2.map((a) => a.id)) }, `Clear done (${done2.length})`)
     ));
     const downloads = this.options.downloads ?? [];
     if (downloads.length) {
@@ -4718,11 +5123,301 @@ function formatBytes(n) {
   if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
+var problemKey = (p) => `${p.seq}:${p.message}`;
+function timeOfDay(at) {
+  const d = new Date(at);
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+var PROBLEM_NOUN = { error: "Error", warning: "Warning", network: "Failed request" };
+function problemComment(p) {
+  const lines = [`${PROBLEM_NOUN[p.kind]}: ${p.message}`];
+  if (p.source) lines.push(`In ${p.source}`);
+  lines.push(`On ${p.page} at ${timeOfDay(p.at)}${p.count > 1 ? `, ${p.count} times` : ""}.`);
+  return lines.join("\n");
+}
 var PROBLEM_LABEL = {
   error: { title: "Errors", one: "error", many: "errors", icon: "alert" },
   warning: { title: "Warnings", one: "warning", many: "warnings", icon: "warning" },
   network: { title: "Network", one: "failed request", many: "failed requests", icon: "network" }
 };
+
+// packages/toolbar/src/page-flow.ts
+var FLOW_MAX_MS = 30 * 6e4;
+var REPLAY_MAX_BYTES = 30 * 1024 * 1024;
+var RUN_KEY = "agentic-ui:flow";
+var FLUSH_MS = 2e3;
+var uid = () => {
+  var _a, _b;
+  return (((_b = (_a = globalThis.crypto) == null ? void 0 : _a.randomUUID) == null ? void 0 : _b.call(_a)) ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`).replace(/-/g, "").slice(0, 12);
+};
+function readRun() {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(RUN_KEY) ?? "null");
+    return v && typeof v.id === "string" && typeof v.startedAt === "number" && Date.now() - v.startedAt < FLOW_MAX_MS ? v : null;
+  } catch {
+    return null;
+  }
+}
+function writeRun(r) {
+  try {
+    if (r) sessionStorage.setItem(RUN_KEY, JSON.stringify(r));
+    else sessionStorage.removeItem(RUN_KEY);
+  } catch {
+  }
+}
+var memory = /* @__PURE__ */ new Map();
+var dbPromise = null;
+function db() {
+  dbPromise ??= new Promise((resolve) => {
+    if (typeof indexedDB === "undefined") {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = indexedDB.open("agentic-ui-flows", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("batches", { autoIncrement: true }).createIndex("flow", "flow");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return dbPromise;
+}
+var done = (req) => new Promise((resolve, reject) => {
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+async function append(flow, events) {
+  const d = await db();
+  if (!d) {
+    memory.set(flow, [...memory.get(flow) ?? [], ...events]);
+    return;
+  }
+  await done(d.transaction("batches", "readwrite").objectStore("batches").add({ flow, at: Date.now(), events }));
+}
+async function readEvents(flow) {
+  var _a;
+  const d = await db();
+  if (!d) return ((_a = memory.get(flow)) == null ? void 0 : _a.slice()) ?? [];
+  const batches = await done(d.transaction("batches").objectStore("batches").index("flow").getAll(flow));
+  return batches.flatMap((b) => b.events).sort((a, b) => a.timestamp - b.timestamp);
+}
+async function forget(flow) {
+  if (flow) memory.delete(flow);
+  const d = await db();
+  if (!d) return;
+  const store = d.transaction("batches", "readwrite").objectStore("batches");
+  const cursor = store.openCursor();
+  const old = Date.now() - 24 * 60 * 6e4;
+  await new Promise((resolve) => {
+    cursor.onsuccess = () => {
+      const c = cursor.result;
+      if (!c) {
+        resolve();
+        return;
+      }
+      const b = c.value;
+      if (flow ? b.flow === flow : b.at < old) c.delete();
+      c.continue();
+    };
+    cursor.onerror = () => resolve();
+  });
+}
+function replayFileName(startedAt) {
+  const d = new Date(startedAt);
+  const p = (n) => String(n).padStart(2, "0");
+  return `flow-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}-replay.html`;
+}
+function save(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3e4);
+}
+function pageFlow(o) {
+  let run = null;
+  let stopRecording = null;
+  let buffer = [];
+  let bytes = 0;
+  let flushTimer;
+  let limit;
+  let writing = Promise.resolve();
+  const finished = /* @__PURE__ */ new Map();
+  const counts = (from, to = Infinity) => o.problems ? problemCounts(o.problems.list().filter((p) => p.at >= from && p.at <= to)) : void 0;
+  const flush = () => {
+    if (!run || !buffer.length) return writing;
+    const id = run.id;
+    const batch = buffer;
+    buffer = [];
+    writing = writing.then(() => append(id, batch)).catch(() => {
+    });
+    return writing;
+  };
+  const onHide = () => {
+    void flush();
+  };
+  async function startReplay(r) {
+    const { recordPage } = await import("./record-ZHGRRSNU.js");
+    if (run !== r) return false;
+    stopRecording = recordPage((e) => {
+      buffer.push(e);
+      bytes += JSON.stringify(e.data ?? null).length + 40;
+      if (bytes > REPLAY_MAX_BYTES) void ended(`Stopped: the replay reached ${REPLAY_MAX_BYTES / 1024 / 1024} MB.`);
+    }, { ...o.mask ? { mask: o.mask } : {} });
+    if (!stopRecording) return false;
+    flushTimer = setInterval(flush, FLUSH_MS);
+    addEventListener("pagehide", onHide);
+    return true;
+  }
+  function begin(r) {
+    run = r;
+    limit = setTimeout(() => void ended(`Stopped at the ${FLOW_MAX_MS / 6e4}-minute limit.`), Math.max(0, r.startedAt + FLOW_MAX_MS - Date.now()));
+    writeRun(r);
+  }
+  async function finish() {
+    const r = run;
+    if (!r) throw new Error("No flow is recording.");
+    try {
+      stopRecording == null ? void 0 : stopRecording();
+    } catch {
+    }
+    stopRecording = null;
+    clearInterval(flushTimer);
+    clearTimeout(limit);
+    removeEventListener("pagehide", onHide);
+    await flush();
+    run = null;
+    writeRun(null);
+    const events = r.replay ? await readEvents(r.id).catch(() => []) : [];
+    const d = { ...r, durationMs: Date.now() - r.startedAt, events };
+    finished.set(d.id, d);
+    const size = events.length ? JSON.stringify(events).length : 0;
+    const c = counts(d.startedAt);
+    return { id: d.id, durationMs: d.durationMs, bytes: size, ...c ? { counts: c } : {} };
+  }
+  async function ended(message) {
+    var _a;
+    if (!run) return;
+    const rec = await finish();
+    (_a = o.toolbar()) == null ? void 0 : _a.flowStopped(rec, message);
+  }
+  async function replayOf(d, title) {
+    var _a;
+    if (!d.events.length) return null;
+    const [{ replayFile }, { replayMarkers }] = await Promise.all([import("./file-DIXJMHHG.js"), import("./src-HKDCQT73.js")]);
+    const steps = ((_a = o.toolbar()) == null ? void 0 : _a.annotations.filter((a) => {
+      var _a2;
+      return ((_a2 = a.flow) == null ? void 0 : _a2.id) === d.id;
+    })) ?? [];
+    const events = o.problems ? flowEvents(o.problems.list(), d.startedAt).filter((e) => e.t <= d.durationMs) : [];
+    return replayFile({ startedAt: d.startedAt, durationMs: d.durationMs, page: d.page }, title, { events: d.events, startedAt: d.startedAt, markers: replayMarkers(steps, events) });
+  }
+  const kept = readRun();
+  if (kept) {
+    begin(kept);
+    if (kept.replay) void startReplay(kept);
+  }
+  void forget().catch(() => {
+  });
+  const host = {
+    video: false,
+    pageReplay: o.replay,
+    ...kept ? { running: { id: kept.id, startedAt: kept.startedAt, ...counts(kept.startedAt) ? { counts: counts(kept.startedAt) } : {} } } : {},
+    async start() {
+      var _a;
+      if (run) return { id: run.id, startedAt: run.startedAt };
+      const r = {
+        id: uid(),
+        startedAt: Date.now(),
+        replay: o.replay,
+        page: { url: sanitizeUrl(location.href), title: document.title },
+        size: { width: innerWidth, height: innerHeight }
+      };
+      buffer = [];
+      bytes = 0;
+      begin(r);
+      if (r.replay && !await startReplay(r).catch(() => false)) {
+        r.replay = false;
+        writeRun(r);
+        (_a = o.toolbar()) == null ? void 0 : _a.notify("The replay couldn't start on this page. The flow records your steps and the page's problems.", true);
+      }
+      return { id: r.id, startedAt: r.startedAt, counts: { error: 0, warning: 0, network: 0 } };
+    },
+    stop: finish,
+    events: async () => run && o.problems ? flowEvents(o.problems.list(), run.startedAt) : [],
+    ...o.replay ? {
+      watch(rec) {
+        const d = finished.get(rec.id);
+        if (!d) return;
+        const tab = window.open("", "_blank");
+        void replayOf(d, "").then((file) => {
+          if (!file) {
+            tab == null ? void 0 : tab.close();
+            return;
+          }
+          const url = URL.createObjectURL(file);
+          if (tab) tab.location.href = url;
+          else save(file, replayFileName(d.startedAt));
+          setTimeout(() => URL.revokeObjectURL(url), 6e4);
+        });
+      }
+    } : {},
+    async discard(rec) {
+      finished.delete(rec.id);
+      await forget(rec.id).catch(() => {
+      });
+    },
+    send: {
+      label: "Save as a note",
+      available: async () => true,
+      async run(rec, form) {
+        const d = finished.get(rec.id);
+        const toolbar = o.toolbar();
+        if (!d || !toolbar) throw new Error("This recording is no longer here. Record it again.");
+        const steps = toolbar.annotations.filter((a) => {
+          var _a;
+          return ((_a = a.flow) == null ? void 0 : _a.id) === d.id;
+        }).sort((a, b) => a.flow.step - b.flow.step);
+        const events = o.problems ? flowEvents(o.problems.list(), d.startedAt).filter((e) => e.t <= d.durationMs) : [];
+        const replay = await replayOf(d, form.title).catch(() => null);
+        const file = replay ? replayFileName(d.startedAt) : void 0;
+        const c = counts(d.startedAt, d.startedAt + d.durationMs);
+        let note = flowNote({
+          id: d.id,
+          title: form.title,
+          description: form.description,
+          page: d.page,
+          startedAt: new Date(d.startedAt).toISOString(),
+          durationMs: d.durationMs,
+          size: d.size,
+          ...o.env ? { env: o.env } : {},
+          steps,
+          events,
+          ...c ? { counts: c } : {}
+        });
+        note = {
+          ...note,
+          status: "draft",
+          comment: note.comment.replace("Steps: notes the developer added while recording. Each is its own annotation, with its element and source:", "Steps: notes added while recording, each also its own note with its element and screenshot:").replace(/ \(annotation [^)]+\)$/gm, "") + (file ? `
+
+Replay: ${file}, downloaded with this note. Open it in a browser to watch the flow, with its steps and problems marked.` : "")
+        };
+        if (o.prepare) note = await o.prepare(note).catch(() => note);
+        toolbar.addNotes([note]);
+        if (replay) save(replay, file);
+        void forget(d.id).catch(() => {
+        });
+        return {
+          message: `Saved in Notes${steps.length ? `, with its ${steps.length} step${steps.length === 1 ? "" : "s"}` : ""}.${file ? ` The replay downloaded as ${file}.` : ""}`,
+          recordingKept: !!replay
+        };
+      }
+    }
+  };
+  return host;
+}
 
 // packages/toolbar/src/config.ts
 var FEATURES = ["textComments", "areaNotes", "screenshots", "replay", "flow", "console", "network", "sourceInfo", "export", "improve", "agent"];
@@ -4732,7 +5427,7 @@ var ACCESS_MODES = ["open", "url-flag", "passcode"];
 var THEMES3 = ["dark", "light", "system"];
 var POSITIONS3 = ["bottom-right", "bottom-left", "top-right", "top-left"];
 var SECTIONS = ["expected", "actual", "steps", "severity"];
-var NOT_BUILT = ["replay", "flow", "console", "network", "improve"];
+var NOT_BUILT = ["replay", "improve"];
 var KEYS = {
   "": ["environments", "access", "badge", "features", "fields", "privacy", "ui", "build"],
   access: ["mode", "param", "passcode"],
@@ -4743,7 +5438,7 @@ var KEYS = {
   build: ["version"],
   "features.screenshots": ["max"],
   "features.replay": ["minutes"],
-  "features.flow": ["video"]
+  "features.flow": ["replay"]
 };
 function defineConfig(config) {
   return config;
@@ -4885,7 +5580,7 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     areaNotes: true,
     screenshots: { max: 5 },
     replay: { minutes: 3 },
-    flow: { video: false },
+    flow: { replay: true },
     console: true,
     network: true,
     sourceInfo: true,
@@ -4944,13 +5639,13 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     const fl = given.flow;
     if (fl === false) out.flow = false;
     else if (fl === true) {
-      out.flow = { video: false };
+      out.flow = { replay: true };
       asked.add("flow");
     } else if (typeof fl === "object" && fl) {
-      if (fl.video !== void 0 && typeof fl.video !== "boolean") errors.push("features.flow.video must be true or false.");
-      out.flow = { video: fl.video === true };
+      if (fl.replay !== void 0 && typeof fl.replay !== "boolean") errors.push("features.flow.replay must be true or false.");
+      out.flow = { replay: fl.replay !== false };
       asked.add("flow");
-    } else errors.push("features.flow must be true, false or { video }.");
+    } else errors.push("features.flow must be true, false or { replay }.");
   }
   if (given.export !== void 0) {
     const e = given.export;
@@ -4973,7 +5668,7 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     const n = name;
     if (n === "screenshots") out.screenshots = off ? false : out.screenshots || { max: 5 };
     else if (n === "replay") out.replay = off ? false : out.replay || { minutes: 3 };
-    else if (n === "flow") out.flow = off ? false : out.flow || { video: false };
+    else if (n === "flow") out.flow = off ? false : out.flow || { replay: true };
     else if (n === "export") out.export = off ? [] : out.export.length ? out.export : [...EXPORT_FORMATS];
     else out[n] = !off;
     if (off) asked.delete(n);
@@ -5093,8 +5788,11 @@ function start(input, extras = {}) {
       stopped = true;
       toolbar == null ? void 0 : toolbar.destroy();
       toolbar = null;
+      problems == null ? void 0 : problems.dispose();
+      problems = null;
     }
   };
+  let problems = null;
   let config = null;
   try {
     config = typeof input === "string" ? JSON.parse(input) : input || null;
@@ -5102,14 +5800,21 @@ function start(input, extras = {}) {
     console.warn("Agentic UI: the config from the build is not valid JSON.");
   }
   if (!config || !config.enabled || typeof document === "undefined") return handle;
-  void allowed(config.access).then((ok) => {
-    if (ok && !stopped) toolbar = init(toolbarOptions(config, extras));
+  const c = config;
+  if (c.features.console || c.features.network) problems = watchProblems({ console: c.features.console, network: c.features.network });
+  void allowed(c.access).then((ok) => {
+    if (ok && !stopped) toolbar = init(toolbarOptions(c, extras, { problems, toolbar: () => toolbar }));
+    else {
+      problems == null ? void 0 : problems.dispose();
+      problems = null;
+    }
   });
   return handle;
 }
-function toolbarOptions(config, extras = {}) {
+function toolbarOptions(config, extras = {}, runtime = {}) {
   var _a, _b;
   const f = config.features;
+  const log = runtime.problems ?? null;
   const handlers = (extras.handlers ?? []).filter((hd) => {
     if (AGENT_HANDLERS.includes(hd.name)) return f.agent;
     if (hd.name === COPY_HANDLER) return f.export.includes("copy");
@@ -5122,7 +5827,9 @@ function toolbarOptions(config, extras = {}) {
   const shots = f.screenshots;
   const mask = config.privacy.mask.join(", ");
   let warned = false;
-  const steps = build || shots || enrich;
+  const steps = build || shots || enrich || log;
+  const withBuild = async (a) => build ? { ...a, build: { ...build, ...a.build } } : a;
+  const toolbarRef = runtime.toolbar;
   return {
     ...extras,
     handlers,
@@ -5138,14 +5845,24 @@ function toolbarOptions(config, extras = {}) {
       id: format,
       label: DOWNLOAD_LABELS[format],
       async run(notes) {
-        const x = await import("./src-XPGUX3PA.js");
+        const x = await import("./src-FP2VVWQB.js");
         x.download(await x.buildExport(format, x.siteOf(notes, location.origin, config.badge ?? config.environment)));
       }
     })) } : {},
     ...shots ? { maxScreenshots: shots.max } : {},
+    ...log && !extras.problems ? { problems: { list: () => log.list(), subscribe: (fn) => log.subscribe(fn), prepare: withBuild } } : {},
+    ...f.flow && toolbarRef && !extras.flow ? { flow: pageFlow({
+      problems: log,
+      replay: f.flow.replay,
+      toolbar: toolbarRef,
+      prepare: withBuild,
+      ...config.privacy.mask.length ? { mask: config.privacy.mask } : {},
+      ...config.badge ?? config.environment ? { env: config.badge ?? config.environment } : {}
+    }) } : {},
     ...steps ? {
       enrich: async (a, ctx) => {
-        let next = build ? { ...a, build: { ...build, ...a.build } } : a;
+        let next = await withBuild(a);
+        if (log) next = { ...next, details: { ...next.details, ...recentProblems(log.list(), f.console, f.network) } };
         if (shots) {
           try {
             const { noteScreenshot } = await import("./page-entry-OYJ36CKR.js");
@@ -5160,6 +5877,14 @@ function toolbarOptions(config, extras = {}) {
         return enrich ? enrich(next, ctx) : next;
       }
     } : {}
+  };
+}
+function recentProblems(list2, errors, requests, now = Date.now()) {
+  const recent = list2.filter((p) => now - p.at <= 5 * 6e4);
+  const secondsAgo = (p) => Math.max(0, Math.round((now - p.at) / 1e3));
+  return {
+    ...errors ? { errors: recent.filter((p) => p.kind === "error").slice(-10).map((p) => ({ message: p.message, ...p.source ? { source: p.source } : {}, count: p.count, secondsAgo: secondsAgo(p) })) } : {},
+    ...requests ? { requests: recent.filter((p) => p.kind === "network" && p.request).slice(-10).map((p) => ({ url: `${p.request.method} ${p.request.url}`, status: p.request.status ?? 0, kind: p.request.status === null ? "no answer" : "request", secondsAgo: secondsAgo(p) })) } : {}
   };
 }
 function buildInfo(config) {
@@ -5223,6 +5948,7 @@ function init(options = {}) {
     }, setFlow: () => {
     }, setFlowCounts: () => {
     }, flowStopped: () => {
+    }, addNotes: () => {
     }, destroy: () => {
     } };
   }
@@ -5239,14 +5965,19 @@ export {
   agentWho,
   allowed,
   defineConfig,
+  flowEvents,
   formatBytes,
   formatClock,
   formatShortcut,
   init,
   linkLabel,
   localStorageBackend,
+  pageFlow,
+  problemComment,
+  problemCounts,
   resolveConfig,
   start,
   toolbarOptions,
-  unfileWords
+  unfileWords,
+  watchProblems
 };

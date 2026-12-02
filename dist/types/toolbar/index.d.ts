@@ -1,9 +1,11 @@
 import { type InitOptions, type ToolbarController } from './toolbar.js';
-export type { InitOptions, ToolbarController, EnrichContext, FlowHost, FlowSend, FlowSent, FlowRecording, FlowRun, NoteField, NoteFieldValues, ImproveHost, ImproveSettings } from './toolbar.js';
-export { MARKER_ATTRIBUTE, MARKER_VERSION, agentWho, formatBytes, formatClock, linkLabel, unfileWords, type UnfilePart } from './toolbar.js';
+export type { InitOptions, ToolbarController, EnrichContext, FlowHost, FlowSend, FlowSent, FlowRecording, FlowRun, ProblemsHost, NoteField, NoteFieldValues, ImproveHost, ImproveSettings } from './toolbar.js';
+export { MARKER_ATTRIBUTE, MARKER_VERSION, agentWho, formatBytes, formatClock, linkLabel, problemComment, unfileWords, type UnfilePart } from './toolbar.js';
 export type { Settings, ToolbarPosition, ToolbarStorage } from './store.js';
 export { ANNOTATION_COLORS, DEFAULT_ANNOTATION_COLOR, localStorageBackend } from './store.js';
 export { DEFAULT_SHORTCUT, formatShortcut } from './shortcut.js';
+export { watchProblems, problemCounts, flowEvents, type PageProblem, type ProblemLog } from './problems.js';
+export { pageFlow, type PageFlowOptions } from './page-flow.js';
 export { start, toolbarOptions, allowed, type Started } from './start.js';
 export { defineConfig, resolveConfig, type AgenticUIConfig, type ResolvedConfig, type Resolution } from './config.js';
 /**

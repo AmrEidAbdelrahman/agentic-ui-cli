@@ -3,7 +3,7 @@
 
 
 
-var _chunkRFBOEZ6Fcjs = require('./chunk-RFBOEZ6F.cjs');
+var _chunkJEET33HKcjs = require('./chunk-JEET33HK.cjs');
 
 
 
@@ -54,11 +54,11 @@ var AgenticUIPlugin = class {
   
   apply(compiler) {
     const dev = compiler.options.mode === "development";
-    const resolved = _chunkRFBOEZ6Fcjs.resolveForBuild.call(void 0, this.options, process.env, dev ? "development" : "production");
+    const resolved = _chunkJEET33HKcjs.resolveForBuild.call(void 0, this.options, process.env, dev ? "development" : "production");
     const Define = _optionalChain([compiler, 'access', _ => _.webpack, 'optionalAccess', _2 => _2.DefinePlugin]);
     if (!Define) throw new Error("Agentic UI: AgenticUIPlugin needs webpack 5.");
-    new Define({ [_chunkRFBOEZ6Fcjs.DEFINE_NAME]: JSON.stringify(_chunkRFBOEZ6Fcjs.defineValue.call(void 0, resolved)) }).apply(compiler);
-    const source = _chunkRFBOEZ6Fcjs.sourceOptions.call(void 0, this.options, resolved);
+    new Define({ [_chunkJEET33HKcjs.DEFINE_NAME]: JSON.stringify(_chunkJEET33HKcjs.defineValue.call(void 0, resolved)) }).apply(compiler);
+    const source = _chunkJEET33HKcjs.sourceOptions.call(void 0, this.options, resolved);
     if (source && (source.dev || !dev)) compiler.options.module.rules.unshift(webpackRule(source, _nullishCoalesce(compiler.options.context, () => ( compiler.context))));
   }
 };

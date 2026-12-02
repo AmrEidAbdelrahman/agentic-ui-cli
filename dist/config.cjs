@@ -69,7 +69,7 @@ var ACCESS_MODES = ["open", "url-flag", "passcode"];
 var THEMES = ["dark", "light", "system"];
 var POSITIONS = ["bottom-right", "bottom-left", "top-right", "top-left"];
 var SECTIONS = ["expected", "actual", "steps", "severity"];
-var NOT_BUILT = ["replay", "flow", "console", "network", "improve"];
+var NOT_BUILT = ["replay", "improve"];
 var KEYS = {
   "": ["environments", "access", "badge", "features", "fields", "privacy", "ui", "build"],
   access: ["mode", "param", "passcode"],
@@ -80,7 +80,7 @@ var KEYS = {
   build: ["version"],
   "features.screenshots": ["max"],
   "features.replay": ["minutes"],
-  "features.flow": ["video"]
+  "features.flow": ["replay"]
 };
 function defineConfig(config) {
   return config;
@@ -222,7 +222,7 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     areaNotes: true,
     screenshots: { max: 5 },
     replay: { minutes: 3 },
-    flow: { video: false },
+    flow: { replay: true },
     console: true,
     network: true,
     sourceInfo: true,
@@ -281,13 +281,13 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     const fl = given.flow;
     if (fl === false) out.flow = false;
     else if (fl === true) {
-      out.flow = { video: false };
+      out.flow = { replay: true };
       asked.add("flow");
     } else if (typeof fl === "object" && fl) {
-      if (fl.video !== void 0 && typeof fl.video !== "boolean") errors.push("features.flow.video must be true or false.");
-      out.flow = { video: fl.video === true };
+      if (fl.replay !== void 0 && typeof fl.replay !== "boolean") errors.push("features.flow.replay must be true or false.");
+      out.flow = { replay: fl.replay !== false };
       asked.add("flow");
-    } else errors.push("features.flow must be true, false or { video }.");
+    } else errors.push("features.flow must be true, false or { replay }.");
   }
   if (given.export !== void 0) {
     const e = given.export;
@@ -310,7 +310,7 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     const n = name;
     if (n === "screenshots") out.screenshots = off ? false : out.screenshots || { max: 5 };
     else if (n === "replay") out.replay = off ? false : out.replay || { minutes: 3 };
-    else if (n === "flow") out.flow = off ? false : out.flow || { video: false };
+    else if (n === "flow") out.flow = off ? false : out.flow || { replay: true };
     else if (n === "export") out.export = off ? [] : out.export.length ? out.export : [...EXPORT_FORMATS];
     else out[n] = !off;
     if (off) asked.delete(n);

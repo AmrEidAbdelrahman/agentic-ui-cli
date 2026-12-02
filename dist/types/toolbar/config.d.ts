@@ -29,12 +29,17 @@ export interface AgenticUIConfig {
         replay?: boolean | {
             minutes?: number;
         };
+        /**
+         * The Flow button: notes added while it records are numbered steps, saved with the page's
+         * problems as one more note. `replay` also records the page itself (its DOM, in the page:
+         * no screen sharing, typed values masked) as a replay file. Default on, with the replay.
+         */
         flow?: boolean | {
-            video?: boolean;
+            replay?: boolean;
         };
-        /** Console errors and warnings in notes. */
+        /** Errors and console warnings: counted on the bar, listed to make notes of, and added to notes and flows. Default true. */
         console?: boolean;
-        /** Failed network requests in notes. */
+        /** Failed requests (status 400 and up, or no answer), the same way. Only method, address and status are kept. Default true. */
         network?: boolean;
         /** Source files and line numbers in notes. Default true. */
         sourceInfo?: boolean;
@@ -89,7 +94,7 @@ export interface ResolvedFeatures {
         minutes: number;
     } | false;
     flow: {
-        video: boolean;
+        replay: boolean;
     } | false;
     console: boolean;
     network: boolean;

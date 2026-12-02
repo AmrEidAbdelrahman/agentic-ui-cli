@@ -1,5 +1,5 @@
-"use strict";Object.defineProperty(exports, "__esModule", {value: true}); function _nullishCoalesce(lhs, rhsFn) { if (lhs != null) { return lhs; } else { return rhsFn(); } } function _optionalChain(ops) { let lastAccessLHS = undefined; let value = ops[0]; let i = 1; while (i < ops.length) { const op = ops[i]; const fn = ops[i + 1]; i += 2; if ((op === 'optionalAccess' || op === 'optionalCall') && value == null) { return undefined; } if (op === 'access' || op === 'optionalAccess') { lastAccessLHS = value; value = fn(value); } else if (op === 'call' || op === 'optionalCall') { value = fn((...args) => value.call(lastAccessLHS, ...args)); lastAccessLHS = undefined; } } return value; }// packages/build-plugin/src/config.ts
-var _crypto = require('crypto');
+// packages/build-plugin/src/config.ts
+import { createHash } from "crypto";
 
 // packages/core/src/report.ts
 var DEFAULT_RULES = {
@@ -38,7 +38,7 @@ var ACCESS_MODES = ["open", "url-flag", "passcode"];
 var THEMES = ["dark", "light", "system"];
 var POSITIONS = ["bottom-right", "bottom-left", "top-right", "top-left"];
 var SECTIONS = ["expected", "actual", "steps", "severity"];
-var NOT_BUILT = ["replay", "flow", "console", "network", "improve"];
+var NOT_BUILT = ["replay", "improve"];
 var KEYS = {
   "": ["environments", "access", "badge", "features", "fields", "privacy", "ui", "build"],
   access: ["mode", "param", "passcode"],
@@ -49,7 +49,7 @@ var KEYS = {
   build: ["version"],
   "features.screenshots": ["max"],
   "features.replay": ["minutes"],
-  "features.flow": ["video"]
+  "features.flow": ["replay"]
 };
 function unknownKeys(obj, path, errors) {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
@@ -90,7 +90,7 @@ function close(a, b) {
   return edits + (x.length - i) + (y.length - j) <= 1;
 }
 var isStrings = (v) => Array.isArray(v) && v.every((s) => typeof s === "string");
-var list = (v) => (_nullishCoalesce(v, () => ( ""))).split(",").map((s) => s.trim()).filter(Boolean);
+var list = (v) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 function bool(v, name, errors) {
   if (v === void 0 || v.trim() === "") return void 0;
   const s = v.trim().toLowerCase();
@@ -105,8 +105,8 @@ function passcodeText(passcode) {
 function resolveConfig(input = {}) {
   const errors = [];
   const warnings = [];
-  const raw = _nullishCoalesce(input.config, () => ( {}));
-  const env = _nullishCoalesce(input.env, () => ( {}));
+  const raw = input.config ?? {};
+  const env = input.env ?? {};
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) errors.push("The config must be an object, e.g. defineConfig({ ... }).");
   const c = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {};
   unknownKeys(c, "", errors);
@@ -117,10 +117,10 @@ function resolveConfig(input = {}) {
     else errors.push('environments must be a list of names, e.g. ["development", "staging"].');
   }
   const forced = bool(env.AGENTIC_UI_ENABLED, "AGENTIC_UI_ENABLED", errors);
-  const enabled = _nullishCoalesce(forced, () => ( environments.includes(environment)));
-  const access = _nullishCoalesce(c.access, () => ( {}));
+  const enabled = forced ?? environments.includes(environment);
+  const access = c.access ?? {};
   let mode = environment === "development" ? "open" : "url-flag";
-  const modeIn = _optionalChain([env, 'access', _ => _.AGENTIC_UI_ACCESS, 'optionalAccess', _2 => _2.trim, 'call', _3 => _3()]) || access.mode;
+  const modeIn = env.AGENTIC_UI_ACCESS?.trim() || access.mode;
   if (modeIn !== void 0) {
     if (ACCESS_MODES.includes(modeIn)) mode = modeIn;
     else errors.push(`access.mode must be one of ${ACCESS_MODES.join(", ")}, not "${modeIn}".`);
@@ -130,7 +130,7 @@ function resolveConfig(input = {}) {
     if (typeof access.param === "string" && /^[\w-]+$/.test(access.param)) param = access.param;
     else errors.push("access.param must be a URL parameter name: letters, digits, - or _.");
   }
-  const passcode = _nullishCoalesce(env.AGENTIC_UI_PASSCODE, () => ( access.passcode));
+  const passcode = env.AGENTIC_UI_PASSCODE ?? access.passcode;
   let passcodeHash;
   if (mode === "passcode") {
     if (typeof passcode === "string" && passcode.trim()) {
@@ -152,13 +152,13 @@ function resolveConfig(input = {}) {
   const fields = resolveFields(c.fields, errors);
   const privacy = resolvePrivacy(c.privacy, errors);
   const ui = resolveUi(c.ui, errors);
-  let version = _optionalChain([env, 'access', _4 => _4.AGENTIC_UI_VERSION, 'optionalAccess', _5 => _5.trim, 'call', _6 => _6()]) || void 0;
-  if (!version && _optionalChain([c, 'access', _7 => _7.build, 'optionalAccess', _8 => _8.version]) !== void 0) {
+  let version = env.AGENTIC_UI_VERSION?.trim() || void 0;
+  if (!version && c.build?.version !== void 0) {
     const v = c.build.version;
     if (typeof v !== "string") errors.push('build.version must be text, e.g. "env:GIT_SHA".');
     else if (v.startsWith("env:")) {
       const name = v.slice(4).trim();
-      version = _optionalChain([env, 'access', _9 => _9[name], 'optionalAccess', _10 => _10.trim, 'call', _11 => _11()]) || void 0;
+      version = env[name]?.trim() || void 0;
       if (!version && enabled) warnings.push(`build.version reads ${name}, which isn't set in this build.`);
     } else version = v.trim() || void 0;
   }
@@ -182,7 +182,7 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     areaNotes: true,
     screenshots: { max: 5 },
     replay: { minutes: 3 },
-    flow: { video: false },
+    flow: { replay: true },
     console: true,
     network: true,
     sourceInfo: true,
@@ -191,7 +191,7 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     agent: environment === "development"
   };
   const asked = /* @__PURE__ */ new Set();
-  const given = _nullishCoalesce(f, () => ( {}));
+  const given = f ?? {};
   if (typeof given !== "object" || Array.isArray(given)) {
     errors.push("features must be an object.");
     return out;
@@ -222,7 +222,7 @@ function resolveFeatures(f, env, environment, errors, warnings) {
       out.screenshots = { max: 5 };
       asked.add("screenshots");
     } else if (typeof s === "object" && s) {
-      out.screenshots = { max: _nullishCoalesce(num(s.max, "features.screenshots.max", 1, 5), () => ( 5)) };
+      out.screenshots = { max: num(s.max, "features.screenshots.max", 1, 5) ?? 5 };
       asked.add("screenshots");
     } else errors.push("features.screenshots must be true, false or { max }.");
   }
@@ -233,7 +233,7 @@ function resolveFeatures(f, env, environment, errors, warnings) {
       out.replay = { minutes: 3 };
       asked.add("replay");
     } else if (typeof r === "object" && r) {
-      out.replay = { minutes: _nullishCoalesce(num(r.minutes, "features.replay.minutes", 1, 10), () => ( 3)) };
+      out.replay = { minutes: num(r.minutes, "features.replay.minutes", 1, 10) ?? 3 };
       asked.add("replay");
     } else errors.push("features.replay must be true, false or { minutes }.");
   }
@@ -241,13 +241,13 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     const fl = given.flow;
     if (fl === false) out.flow = false;
     else if (fl === true) {
-      out.flow = { video: false };
+      out.flow = { replay: true };
       asked.add("flow");
     } else if (typeof fl === "object" && fl) {
-      if (fl.video !== void 0 && typeof fl.video !== "boolean") errors.push("features.flow.video must be true or false.");
-      out.flow = { video: fl.video === true };
+      if (fl.replay !== void 0 && typeof fl.replay !== "boolean") errors.push("features.flow.replay must be true or false.");
+      out.flow = { replay: fl.replay !== false };
       asked.add("flow");
-    } else errors.push("features.flow must be true, false or { video }.");
+    } else errors.push("features.flow must be true, false or { replay }.");
   }
   if (given.export !== void 0) {
     const e = given.export;
@@ -270,7 +270,7 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     const n = name;
     if (n === "screenshots") out.screenshots = off ? false : out.screenshots || { max: 5 };
     else if (n === "replay") out.replay = off ? false : out.replay || { minutes: 3 };
-    else if (n === "flow") out.flow = off ? false : out.flow || { video: false };
+    else if (n === "flow") out.flow = off ? false : out.flow || { replay: true };
     else if (n === "export") out.export = off ? [] : out.export.length ? out.export : [...EXPORT_FORMATS];
     else out[n] = !off;
     if (off) asked.delete(n);
@@ -300,7 +300,7 @@ function resolveFields(f, errors) {
         return true;
       }
       if (s && typeof s === "object" && typeof s.name === "string" && s.name.trim() && (s.definition === void 0 || typeof s.definition === "string")) {
-        sev.push({ name: s.name.trim(), definition: _nullishCoalesce(_optionalChain([s, 'access', _12 => _12.definition, 'optionalAccess', _13 => _13.trim, 'call', _14 => _14()]), () => ( "")) });
+        sev.push({ name: s.name.trim(), definition: s.definition?.trim() ?? "" });
         return true;
       }
       return false;
@@ -382,13 +382,13 @@ ${errors.map((e) => `  - ${e.replace(/^Agentic UI config: /, "")}`).join("\n")}`
     this.errors = errors;
     this.name = "AgenticUIConfigError";
   }
-  
+  errors;
 };
 function resolveForBuild(options, env, fallbackEnvironment) {
-  const sha256 = (text) => _crypto.createHash.call(void 0, "sha256").update(text).digest("hex");
+  const sha256 = (text) => createHash("sha256").update(text).digest("hex");
   const r = resolveConfig({ config: options.config, env, fallbackEnvironment, sha256 });
   if (r.errors.length) throw new AgenticUIConfigError(r.errors);
-  const warn = _nullishCoalesce(options.warn, () => ( ((m) => console.warn(m))));
+  const warn = options.warn ?? ((m) => console.warn(m));
   if (r.config.enabled) for (const w of r.warnings) warn(w);
   return r.config;
 }
@@ -397,12 +397,12 @@ function defineValue(config) {
 }
 function sourceOptions(options, config) {
   if (options.source === false || !config.enabled || !config.features.sourceInfo) return null;
-  return { ..._nullishCoalesce(options.source, () => ( {})) };
+  return { ...options.source ?? {} };
 }
 
-
-
-
-
-
-exports.DEFINE_NAME = DEFINE_NAME; exports.resolveForBuild = resolveForBuild; exports.defineValue = defineValue; exports.sourceOptions = sourceOptions;
+export {
+  DEFINE_NAME,
+  resolveForBuild,
+  defineValue,
+  sourceOptions
+};

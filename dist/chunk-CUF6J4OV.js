@@ -1,3 +1,56 @@
+// packages/core/src/privacy.ts
+var DEFAULT_IGNORE_ATTRIBUTE = "data-agentic-ui-ignore";
+var TEXT_MAX_LENGTH = 120;
+var ATTRIBUTE_ALLOWLIST = ["name", "placeholder", "type", "href", "alt", "title"];
+function sanitizeUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.origin + u.pathname;
+  } catch {
+    return "";
+  }
+}
+function sanitizeHref(href, base) {
+  try {
+    const u = new URL(href, base);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return void 0;
+    return u.pathname;
+  } catch {
+    return void 0;
+  }
+}
+function isIgnored(el, ignoreAttribute = DEFAULT_IGNORE_ATTRIBUTE) {
+  return el.closest(`[${ignoreAttribute}]`) !== null;
+}
+function isPasswordInput(el) {
+  return el.tagName === "INPUT" && el.type === "password";
+}
+function isPasswordRelated(el) {
+  if (isPasswordInput(el)) return true;
+  const label = el.closest("label");
+  if (!label) return false;
+  const forId = label.getAttribute("for");
+  if (forId) {
+    const target = label.ownerDocument.getElementById(forId);
+    if (target && isPasswordInput(target)) return true;
+  }
+  return label.querySelector('input[type="password"]') !== null;
+}
+function allowedAttributes(el, base) {
+  const out = {};
+  for (const name of ATTRIBUTE_ALLOWLIST) {
+    const raw = el.getAttribute(name);
+    if (raw === null || raw === "") continue;
+    if (name === "href") {
+      const path = sanitizeHref(raw, base);
+      if (path) out.href = path;
+    } else {
+      out[name] = raw;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : void 0;
+}
+
 // packages/core/src/paths.ts
 var MARKERS = ["/src/", "/app/", "/pages/", "/components/", "/lib/"];
 var HOME = /^(?:\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:\/Users\/[^/]+|\/root)$/;
@@ -139,59 +192,6 @@ function isHashedClass(cls) {
 }
 function stableClassNames(el) {
   return Array.from(el.classList).filter((c) => c.length > 0 && !isHashedClass(c));
-}
-
-// packages/core/src/privacy.ts
-var DEFAULT_IGNORE_ATTRIBUTE = "data-agentic-ui-ignore";
-var TEXT_MAX_LENGTH = 120;
-var ATTRIBUTE_ALLOWLIST = ["name", "placeholder", "type", "href", "alt", "title"];
-function sanitizeUrl(url) {
-  try {
-    const u = new URL(url);
-    return u.origin + u.pathname;
-  } catch {
-    return "";
-  }
-}
-function sanitizeHref(href, base) {
-  try {
-    const u = new URL(href, base);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return void 0;
-    return u.pathname;
-  } catch {
-    return void 0;
-  }
-}
-function isIgnored(el, ignoreAttribute = DEFAULT_IGNORE_ATTRIBUTE) {
-  return el.closest(`[${ignoreAttribute}]`) !== null;
-}
-function isPasswordInput(el) {
-  return el.tagName === "INPUT" && el.type === "password";
-}
-function isPasswordRelated(el) {
-  if (isPasswordInput(el)) return true;
-  const label = el.closest("label");
-  if (!label) return false;
-  const forId = label.getAttribute("for");
-  if (forId) {
-    const target = label.ownerDocument.getElementById(forId);
-    if (target && isPasswordInput(target)) return true;
-  }
-  return label.querySelector('input[type="password"]') !== null;
-}
-function allowedAttributes(el, base) {
-  const out = {};
-  for (const name of ATTRIBUTE_ALLOWLIST) {
-    const raw = el.getAttribute(name);
-    if (raw === null || raw === "") continue;
-    if (name === "href") {
-      const path = sanitizeHref(raw, base);
-      if (path) out.href = path;
-    } else {
-      out[name] = raw;
-    }
-  }
-  return Object.keys(out).length > 0 ? out : void 0;
 }
 
 // packages/core/src/anchors.ts
@@ -822,14 +822,124 @@ function findText(root, text) {
 }
 
 // packages/core/src/issue.ts
+var ISSUE_TITLE_MAX = 255;
+function truncate2(s, n) {
+  return s.length > n ? `${s.slice(0, n - 1)}\u2026` : s;
+}
+function primaryElement(a) {
+  return a.target.kind === "text" ? a.target.element : a.target.elements[0];
+}
+function issueTitle(a) {
+  var _a, _b, _c;
+  if ((_b = (_a = a.report) == null ? void 0 : _a.title) == null ? void 0 : _b.trim()) return truncate2(a.report.title.replace(/\s+/g, " ").trim(), ISSUE_TITLE_MAX);
+  const el = primaryElement(a);
+  const text = (el == null ? void 0 : el.anchors.text) ? `"${truncate2(el.anchors.text, 40)}"` : "";
+  const what = [(_c = el == null ? void 0 : el.component) == null ? void 0 : _c.name, text].filter(Boolean).join(" ") || (el ? `<${el.tag}>` : a.target.kind);
+  const comment = a.comment.replace(/\s+/g, " ").trim();
+  return truncate2(`[UI] ${what}: ${truncate2(comment, 120)}`, ISSUE_TITLE_MAX);
+}
 var MAX_SCREENSHOTS = 5;
 function screenshotsOf(a) {
   return [...a.screenshot ? [a.screenshot] : [], ...a.moreScreenshots ?? []];
+}
+var clock = (ms2) => {
+  const s = Math.round(ms2 / 1e3);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+var FLOW_EVENTS_IN_DESCRIPTION = 40;
+var KIND = {
+  error: { one: "error", many: "errors", tag: "Error" },
+  warning: { one: "warning", many: "warnings", tag: "Warning" },
+  network: { one: "failed request", many: "failed requests", tag: "Network" }
+};
+function problemSummary(c) {
+  if (!c) return "";
+  return ["error", "warning", "network"].filter((k) => c[k] > 0).map((k) => `${c[k]} ${c[k] === 1 ? KIND[k].one : KIND[k].many}`).join(", ");
+}
+function flowStepLine(a) {
+  var _a, _b;
+  const what = issueTitle(a).replace(/^\[UI\] /, "");
+  let path = "";
+  try {
+    path = new URL(a.page.url).pathname;
+  } catch {
+  }
+  const shot = a.screenshot ? ` (step-${((_a = a.flow) == null ? void 0 : _a.step) ?? "?"} screenshot)` : "";
+  return `${clock(((_b = a.flow) == null ? void 0 : _b.t) ?? 0)} \xB7 ${truncate2(what, 300)}${path ? ` \xB7 ${path}` : ""}${shot}`;
+}
+function flowEventLine(e) {
+  const where = [e.source, e.page].filter(Boolean).join(", ");
+  return `${clock(e.t)} \xB7 ${KIND[e.kind].tag}: ${truncate2(e.message, 300)}${where ? ` (${where})` : ""}${e.count > 1 ? ` \xD7${e.count}` : ""}`;
+}
+
+// packages/core/src/flow-note.ts
+var flowNoteId = (recording) => `flow-${recording}`;
+function flowText(f) {
+  var _a;
+  let path = f.page.url;
+  try {
+    path = new URL(f.page.url).pathname;
+  } catch {
+  }
+  const lines = [truncate2(f.title.trim() || `Recorded flow on ${path}`, ISSUE_TITLE_MAX)];
+  if (f.description.trim()) lines.push("", f.description.trim());
+  lines.push("", `Recorded flow${f.durationMs !== void 0 ? `, ${clock(f.durationMs)} long` : ""}, starting on ${f.page.title ? `${f.page.title} \u2013 ` : ""}${f.page.url}${f.env ? ` (${f.env})` : ""}.`);
+  const steps = f.steps ?? [];
+  if (steps.length) {
+    lines.push("", "Steps: notes the developer added while recording. Each is its own annotation, with its element and source:");
+    for (const a of steps) lines.push(`${((_a = a.flow) == null ? void 0 : _a.step) ?? "?"}. ${flowStepLine(a).replace(/ \(step-\d+ screenshot\)$/, "")} (annotation ${a.id})`);
+  }
+  const summary = problemSummary(f.counts);
+  if (summary) {
+    const events = f.events ?? [];
+    lines.push("", `Problems on the page while recording: ${summary}`, ...events.slice(0, FLOW_EVENTS_IN_DESCRIPTION).map(flowEventLine));
+    const more = events.length - FLOW_EVENTS_IN_DESCRIPTION;
+    if (more > 0) lines.push(`${more} more in this annotation's extensions.flow.events.`);
+  }
+  if (f.replay) {
+    lines.push("", `Replay: ${f.replay} has the page's DOM events, recorded with the video (inputs masked). Read it before the video: the inspect_flow tool with this annotation's ID lists what was clicked and what changed on the page after each click, and with a step number returns the page's HTML at that step.`);
+  }
+  if (f.video) {
+    lines.push("", `Video: ${f.video} (${f.size.width}\xD7${f.size.height}). To see a moment, extract a frame, e.g. \`ffmpeg -ss 0:05 -i ${f.video} -frames:v 1 frame.png\`.`);
+  }
+  return lines.join("\n");
+}
+function flowNote(f) {
+  var _a, _b;
+  const data = {
+    recording: f.id,
+    startedAt: f.startedAt,
+    ...f.durationMs !== void 0 ? { durationMs: f.durationMs } : {},
+    size: f.size,
+    ...f.env ? { env: f.env } : {},
+    ...f.video ? { video: f.video } : {},
+    ...f.replay ? { replay: f.replay } : {},
+    steps: (f.steps ?? []).map((a) => a.id),
+    ...f.counts ? { counts: f.counts } : {},
+    events: f.events ?? []
+  };
+  const first = (_b = (_a = f.steps) == null ? void 0 : _a[0]) == null ? void 0 : _b.page;
+  return {
+    schemaVersion: 1,
+    id: flowNoteId(f.id),
+    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+    comment: flowText(f),
+    status: "pending",
+    page: {
+      url: f.page.url,
+      title: f.page.title,
+      viewport: (first == null ? void 0 : first.viewport) ?? { width: f.size.width, height: f.size.height, dpr: 1 },
+      colorScheme: (first == null ? void 0 : first.colorScheme) ?? "light"
+    },
+    target: { kind: "area", rect: { x: 0, y: 0, width: (first == null ? void 0 : first.viewport.width) ?? f.size.width, height: (first == null ? void 0 : first.viewport.height) ?? f.size.height }, elements: [] },
+    extensions: { flow: data }
+  };
 }
 
 export {
   AdapterRegistry,
   DEFAULT_IGNORE_ATTRIBUTE,
+  sanitizeUrl,
   captureElement,
   textTarget,
   areaTarget,
@@ -852,6 +962,7 @@ export {
   findText,
   MAX_SCREENSHOTS,
   screenshotsOf,
+  flowNote,
   toProjectPath,
   isLibraryPath
 };
