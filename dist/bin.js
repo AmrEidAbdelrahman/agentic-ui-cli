@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // packages/cli/src/detect.ts
-import { existsSync as existsSync2, readFileSync as readFileSync2 } from "fs";
+import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync2 } from "fs";
 import path2 from "path";
 
 // packages/bridge/src/config.ts
@@ -91,14 +91,41 @@ function detectPackageManager(appDir, root, pkg) {
     if (dir === root || path2.dirname(dir) === dir) return "npm";
   }
 }
-function viteEntry(appDir) {
+var NOT_PAGES = /* @__PURE__ */ new Set(["node_modules", "dist", "build", "out", "public", "coverage", "dist-staging"]);
+function htmlPages(appDir) {
+  const found = [];
+  const walk = (dir, depth) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.name.startsWith(".")) continue;
+      const p = path2.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (depth < 4 && !NOT_PAGES.has(e.name)) walk(p, depth + 1);
+      } else if (e.name.endsWith(".html")) found.push(p);
+    }
+  };
+  walk(appDir, 0);
+  const main2 = path2.join(appDir, "index.html");
+  return [main2, ...found.filter((f) => f !== main2).sort()].filter((f) => existsSync2(f));
+}
+function pageEntry(appDir, html) {
+  const text = readFileSync2(html, "utf8");
+  const m = text.match(/<script[^>]*type=["']module["'][^>]*src=["']([^"']+)["']/i) ?? text.match(/<script[^>]*src=["']([^"']+)["'][^>]*type=["']module["']/i);
+  if (!m || /^(https?:)?\/\//.test(m[1])) return null;
+  const src = m[1].split(/[?#]/)[0];
+  const file = src.startsWith("/") ? path2.join(appDir, src.slice(1)) : path2.join(path2.dirname(html), src);
+  return existsSync2(file) ? file : null;
+}
+function viteEntries(appDir) {
   const html = path2.join(appDir, "index.html");
   if (!existsSync2(html)) throw new InitError("found Vite but no index.html; add the dev-only import to your entry file by hand (see the README)");
-  const m = readFileSync2(html, "utf8").match(/<script[^>]*type=["']module["'][^>]*src=["']([^"']+)["']/i) ?? readFileSync2(html, "utf8").match(/<script[^>]*src=["']([^"']+)["'][^>]*type=["']module["']/i);
-  if (!m) throw new InitError("couldn't find the module script in index.html");
-  const entry = path2.join(appDir, m[1].replace(/^\//, ""));
-  if (!existsSync2(entry)) throw new InitError(`index.html points at ${m[1]}, which doesn't exist`);
-  return entry;
+  const main2 = pageEntry(appDir, html);
+  if (!main2) throw new InitError("couldn't find the module script in index.html, or the file it points at");
+  const all = [main2];
+  for (const page of htmlPages(appDir).slice(1)) {
+    const e = pageEntry(appDir, page);
+    if (e && !all.includes(e)) all.push(e);
+  }
+  return all;
 }
 function nextLayout(appDir) {
   for (const dir of ["app", "src/app"]) {
@@ -166,8 +193,10 @@ function detectProject(appDir, options = {}) {
     packageManager: detectPackageManager(appDir, root, pkg),
     typescript: existsSync2(path2.join(appDir, "tsconfig.json"))
   };
-  if (framework === "vite") project.entry = viteEntry(appDir);
-  else if (framework === "next") project.layout = nextLayout(appDir);
+  if (framework === "vite") {
+    project.entries = viteEntries(appDir);
+    project.entry = project.entries[0];
+  } else if (framework === "next") project.layout = nextLayout(appDir);
   else Object.assign(project, angularApp(appDir));
   if (/\.tsx?$/.test(project.entry ?? project.layout ?? "")) project.typescript = true;
   return project;
@@ -186,7 +215,7 @@ function stagingBuild(p) {
 
 // packages/cli/src/init.ts
 import { spawn, spawnSync } from "child_process";
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, unlinkSync, writeFileSync as writeFileSync2 } from "fs";
+import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, unlinkSync, writeFileSync as writeFileSync2 } from "fs";
 import path3 from "path";
 
 // packages/cli/src/templates.ts
@@ -268,10 +297,11 @@ var ANGULAR_HOOK = `
 declare const __AGENTIC_UI_ENV__: string | undefined;
 if (typeof __AGENTIC_UI_ENV__ !== 'undefined' && __AGENTIC_UI_ENV__) void import('./agentic-ui.start').then((m) => m.start());
 `;
-var VITE_HOOK = `
+var viteHook = (start = "./agentic-ui.start") => `
 // Agentic UI toolbar, in builds whose agentic-ui.config has it (${MARKER}).
-if (typeof __AGENTIC_UI__ !== 'undefined' && __AGENTIC_UI__) void import('./agentic-ui.start').then((m) => m.start());
+if (typeof __AGENTIC_UI__ !== 'undefined' && __AGENTIC_UI__) void import('${start}').then((m) => m.start());
 `;
+var VITE_HOOK = viteHook();
 var OLD_VITE_HOOK = `
 // Agentic UI Dev Tool, development only (${MARKER}).
 if (import.meta.env.DEV) void import('./agentic-ui.dev').then((m) => m.start());
@@ -547,14 +577,19 @@ async function runInit(options) {
       const entry = project.entry;
       generate(path3.join(path3.dirname(entry), `agentic-ui.start.${ts}`), startModule({ framework, ui: project.ui, standalone }));
       removeOld(path3.join(path3.dirname(entry), `agentic-ui.dev.${ts}`));
-      const code = readFileSync3(entry, "utf8");
-      if (code.includes("agentic-ui.start")) record(entry, "unchanged");
-      else if (code.includes(OLD_VITE_HOOK.trim())) {
-        writeFileSync2(entry, code.replace(OLD_VITE_HOOK.trim(), VITE_HOOK.trim()));
-        record(entry, "updated", "loads the toolbar in builds whose config has it");
-      } else {
-        writeFileSync2(entry, `${code.replace(/\s*$/, "\n")}${VITE_HOOK}`);
-        record(entry, "updated", "loads the toolbar in builds whose config has it");
+      for (const page of project.entries ?? [entry]) {
+        let spec = posix(path3.relative(path3.dirname(page), path3.join(path3.dirname(entry), "agentic-ui.start")));
+        if (!spec.startsWith(".")) spec = `./${spec}`;
+        const hook = viteHook(spec);
+        const code = readFileSync3(page, "utf8");
+        if (code.includes("agentic-ui.start")) record(page, "unchanged");
+        else if (page === entry && code.includes(OLD_VITE_HOOK.trim())) {
+          writeFileSync2(page, code.replace(OLD_VITE_HOOK.trim(), hook.trim()));
+          record(page, "updated", "loads the toolbar in builds whose config has it");
+        } else {
+          writeFileSync2(page, `${code.replace(/\s*$/, "\n")}${hook}`);
+          record(page, "updated", page === entry ? "loads the toolbar in builds whose config has it" : "loads it on this page too");
+        }
       }
     } else if (framework === "next") {
       const layout = project.layout;
@@ -794,7 +829,7 @@ function dockerNodeModulesVolumes(root, appDir) {
   for (const dir of /* @__PURE__ */ new Set([appDir, root])) {
     let names;
     try {
-      names = readdirSync(dir);
+      names = readdirSync2(dir);
     } catch {
       continue;
     }

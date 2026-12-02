@@ -7,7 +7,7 @@ One install has everything: the toolbar, its build plugin for Vite, Next.js and 
 ## 1. Install
 
 ```sh
-npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.4.0"
+npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.4.1"
 ```
 
 Pin the tag so `npm ci` stays reproducible. pnpm and yarn take the same spec. For a private repository, the machine (and CI) needs git access to it.
@@ -24,7 +24,7 @@ It sets up these apps:
 
 | App | What init does |
 |---|---|
-| React, Vue or Svelte on **Vite** | adds the build plugin to `vite.config`, loads the toolbar from your entry (`src/main.ts`) |
+| React, Vue or Svelte on **Vite** | adds the build plugin to `vite.config`, loads the toolbar from your entry (`src/main.ts`), and from each page's entry in a multi-page app |
 | React on the **Next.js App Router** | wraps `next.config` with the build plugin, renders a small client component in the root layout |
 | **Angular CLI** | sets the environment per build configuration in `angular.json` (adding a `staging` one if there's none), loads the toolbar from `src/main.ts` |
 
