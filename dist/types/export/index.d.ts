@@ -1,8 +1,8 @@
 import type { Annotation } from '../core/index.js';
 import { type ExportFile, type ExportFormat, type ExportSite, type RowOptions } from './formats.js';
-import { type PdfProgress } from './pdf.js';
+import { type PdfAttachment, type PdfProgress } from './pdf.js';
 export { buildTextExport, csvCell, decodeDataUrl, describeTarget, fileName, rows, toCsv, toHtml, toJson, toMarkdown, type ExportFile, type ExportFormat, type ExportSite, type Row, type RowOptions, } from './formats.js';
-export { buildPdf, renderPdf, PAGE, type PdfPage, type PdfProgress } from './pdf.js';
+export { buildPdf, renderPdf, PAGE, PDF_NOTES_KEY, type PdfAttachment, type PdfPage, type PdfProgress } from './pdf.js';
 export { concat, crc32, zip, type ZipEntry } from './zip.js';
 export { readExport, unzip, type ImportedNotes, type ImportedFrom } from './read.js';
 /** What each format is called on a button, in the order they're offered. */
@@ -12,6 +12,8 @@ export declare function buildExport(format: ExportFormat, sites: ExportSite[], o
     when?: Date;
     onPage?: PdfProgress;
 }): Promise<ExportFile>;
+/** The notes inside a PDF: the JSON download (its .zip with screenshots), so the PDF can be imported too. */
+export declare function notesAttachment(sites: ExportSite[], when: Date, opts?: RowOptions): PdfAttachment;
 /** Saves a file from the page, as a download. */
 export declare function download(file: ExportFile): void;
 /** The notes of one site, for the toolbar on that site. */

@@ -96,6 +96,7 @@ function mcp(config, options = {}) {
     return data;
   }
   const stream = options.events === false ? null : statusStream(options.events ?? (() => `${base}/events?token=${encodeURIComponent(config.token)}`));
+  let session = null;
   const handler = {
     name: "mcp",
     label: options.label ?? "Send to Claude Code",
@@ -113,13 +114,13 @@ function mcp(config, options = {}) {
       try {
         let accepted = 0;
         for (const chunk of chunkBySize(batch)) {
-          accepted += (await request("/annotations", { method: "POST", body: { annotations: chunk } }, 15e3)).accepted;
+          accepted += (await request("/annotations", { method: "POST", body: { annotations: chunk, ...session ? { session } : {} } }, 15e3)).accepted;
         }
         const n = batch.length;
         const already = n - accepted;
         return {
           ok: true,
-          message: `Sent ${n} note${n === 1 ? "" : "s"} to Claude Code${already > 0 ? ` (${already} already there)` : ""}. If Claude doesn't start on ${n === 1 ? "it" : "them"}, ask it to fix the pending annotations.`
+          message: `Sent ${n} note${n === 1 ? "" : "s"} to ${session ? "the Claude Code session you picked" : "Claude Code"}${already > 0 ? ` (${already} already there)` : ""}. If Claude doesn't start on ${n === 1 ? "it" : "them"}, ask it to fix the pending annotations.`
         };
       } catch (err) {
         return { ok: false, message: err instanceof TypeError ? NOT_RUNNING : `Bridge error: ${err.message}` };
@@ -143,6 +144,13 @@ function mcp(config, options = {}) {
     async followUp(id, text) {
       return (await request(`/annotations/${encodeURIComponent(id)}/followups`, { method: "POST", body: { text } })).update;
     },
+    async sessions() {
+      const feed = await request("/feed", {}, 2e3);
+      return { project: feed.project, sessions: feed.sessions };
+    },
+    setSession(id) {
+      session = id;
+    },
     async resolveServerFrames(frames) {
       try {
         const { locations } = await request("/resolve-frames", { method: "POST", body: { frames } }, 3e3);
@@ -160,11 +168,33 @@ function mcpFromEnv(value, options = {}) {
   if (!m) return null;
   return mcp({ port: Number(m[1]), token: m[2] }, options);
 }
+async function pairBridge(code) {
+  const m = code.trim().match(/^(\d{2,5})-(\d{6})$/);
+  if (!m) throw new Error("The code looks like 47101-123456: run /agentic-ui:pair in Claude Code to get one.");
+  const port = Number(m[1]);
+  let res;
+  try {
+    res = await fetch(`http://127.0.0.1:${port}/pair/complete`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: m[0] }),
+      signal: AbortSignal.timeout(5e3)
+    });
+  } catch {
+    throw new Error(`Nothing answered on port ${port}. Is Claude Code still running in the project?`);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.token) {
+    throw new Error(res.status === 401 ? "That code is wrong." : res.status === 410 ? "That code has expired or was used: get a new one." : data.error ?? `The bridge answered HTTP ${res.status}.`);
+  }
+  return { port, token: data.token, project: data.project ?? "" };
+}
 export {
   MAX_REQUEST_BYTES,
   chunkBySize,
   eventStream,
   mcp,
   mcpFromEnv,
+  pairBridge,
   statusStream
 };

@@ -1,4 +1,4 @@
-import type { Annotation, Handler, StatusUpdate } from '../core/index.js';
+import type { Annotation, Handler, SessionInfo, StatusUpdate } from '../core/index.js';
 /** The contents of `.agentic-ui/local.json`, imported by the dev-only setup code. */
 export interface BridgeConfig {
     port: number;
@@ -51,6 +51,13 @@ export interface ResolvedFrame {
 export interface McpHandler extends Handler {
     /** Pass to `react({ resolveServerFrames })` so Server Components get source locations. */
     resolveServerFrames(frames: ServerFrame[]): Promise<Array<ResolvedFrame | null>>;
+    /** The project and its agent sessions, live ones first. Throws when the bridge isn't running. */
+    sessions(): Promise<{
+        project: string;
+        sessions: SessionInfo[];
+    }>;
+    /** Notes sent from now on go to this session alone (null: to whichever session takes them first). */
+    setSession(id: string | null): void;
 }
 /**
  * Sends annotations to the local bridge, where Claude Code picks them up over
@@ -63,3 +70,10 @@ export declare function mcp(config: BridgeConfig, options?: McpHandlerOptions): 
  * Returns null when the variable is missing or malformed, so the toolbar still works without the bridge.
  */
 export declare function mcpFromEnv(value: string | undefined, options?: McpHandlerOptions): McpHandler | null;
+/**
+ * Pairs a dev page on localhost with a project's bridge, using the code that `/agentic-ui:pair` in
+ * Claude Code (or `agentic-ui-bridge pair`) shows: "<port>-<6 digits>". Returns what `mcp()` needs.
+ */
+export declare function pairBridge(code: string): Promise<BridgeConfig & {
+    project: string;
+}>;

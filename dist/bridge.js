@@ -8191,7 +8191,7 @@ var FileStore = class {
 
 // packages/bridge/src/server.ts
 var VERSION = "0.0.0";
-var BRIDGE_API = 8;
+var BRIDGE_API = 9;
 var DRAFT_WAIT_MAX_S = 30;
 var DRAFT_TTL_MS = 15 * 6e4;
 var DRAFT_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -8285,8 +8285,9 @@ var EventHub = class {
     if (this.log.length > EVENT_LOG_SIZE) this.log.shift();
     for (const res of this.clients) this.write(res, event);
   }
-  arrived(added) {
-    for (const annotation of added) this.arrivals.push({ seq: ++this.seq, annotation });
+  /** `only`: for that session alone (the developer picked it); others don't hear about them. */
+  arrived(added, only) {
+    for (const annotation of added) this.arrivals.push({ seq: ++this.seq, annotation, ...only ? { only } : {} });
     if (this.arrivals.length > EVENT_LOG_SIZE) this.arrivals.splice(0, this.arrivals.length - EVENT_LOG_SIZE);
     for (const w of [...this.waiters]) w();
   }
@@ -8332,7 +8333,7 @@ var EventHub = class {
    */
   wait(ms2, after, session, onClose, wake) {
     const since = after ?? this.seq;
-    const newer = () => this.arrivals.filter((e) => e.seq > since).map((e) => e.annotation);
+    const newer = () => this.arrivals.filter((e) => e.seq > since && (!e.only || !session || e.only === session)).map((e) => e.annotation);
     const result = () => ({ annotations: newer(), cursor: this.seq, ...session ? { inbox: this.drain(session) } : {} });
     if (newer().length > 0 || session && this.inboxes.has(session) || wake && this.inboxes.has(wake)) return Promise.resolve(result());
     return new Promise((resolve) => {
@@ -8369,6 +8370,7 @@ async function startDaemon(opts) {
   let pairing = null;
   const streamTokens = /* @__PURE__ */ new Map();
   const claims = /* @__PURE__ */ new Map();
+  const targets = /* @__PURE__ */ new Map();
   const handledBy = /* @__PURE__ */ new Map();
   const lastClaim = /* @__PURE__ */ new Map();
   const asks = /* @__PURE__ */ new Map();
@@ -8457,6 +8459,14 @@ async function startDaemon(opts) {
     }
     lastClaim.delete(session);
     if (released.length) hub.arrived(released);
+    const orphans = [];
+    for (const [id, meant] of [...targets]) {
+      if (meant !== session) continue;
+      targets.delete(id);
+      const a = store.get(id);
+      if (a?.status === "pending") orphans.push(a);
+    }
+    if (orphans.length) hub.arrived(orphans);
     for (const d of drafts.values()) {
       if (d.session !== session || d.state !== "open" && d.state !== "taken") continue;
       if (!assignDraft(d, session)) settleDraft(d, { state: "failed", error: "The agent session ended before it drafted the ticket." });
@@ -8544,7 +8554,11 @@ async function startDaemon(opts) {
       return !!client && tokensMatch(token, client.token);
     }
     if (tokensMatch(token, opts.token)) return true;
-    if (origin === void 0 && paired.some((p) => tokensMatch(token, p.token))) return true;
+    if (origin !== void 0) {
+      const page = paired.find((p) => p.id === `page:${origin}`);
+      if (page && tokensMatch(token, page.token)) return true;
+    }
+    if (origin === void 0 && paired.some((p) => !p.id.startsWith("page:") && tokensMatch(token, p.token))) return true;
     if (pathname === "/events" && token) {
       const expires = streamTokens.get(token);
       if (expires !== void 0 && expires > Date.now()) return true;
@@ -8583,6 +8597,9 @@ async function startDaemon(opts) {
       }
       const owner = claims.get(id);
       if (owner !== void 0 && owner !== session) throw new HttpError(409, "another Claude Code session is already working on this annotation");
+      const meant = targets.get(id);
+      if (meant && meant !== session && sessions.get(meant)?.connected) throw new HttpError(409, "the developer sent this annotation to another Claude Code session; leave it to that one");
+      targets.delete(id);
       claims.set(id, session);
       lastClaim.set(session, id);
     } else if (status !== "acknowledged") {
@@ -8610,11 +8627,13 @@ async function startDaemon(opts) {
     if (method === "POST" && p === "/annotations") {
       const body = await readJson(req);
       const list = body?.annotations;
+      const only = typeof body?.session === "string" && sessions.get(body.session)?.connected ? body.session : void 0;
       if (!Array.isArray(list) || list.length > MAX_BATCH || !list.every(isAnnotation)) {
         throw new HttpError(400, `expected { annotations: Annotation[] } with at most ${MAX_BATCH} schema v1 annotations`);
       }
       const added = store.add(list, (a) => extractScreenshot(relativizeAnnotation(a, root)));
-      hub.arrived(added);
+      if (only) for (const a of added) targets.set(a.id, only);
+      hub.arrived(added, only);
       if (added.length) addEntry({ kind: "notes", notes: added.map((a) => ({ id: a.id, comment: a.comment })) });
       return ok({ ok: true, accepted: added.length });
     }
@@ -8916,7 +8935,7 @@ async function startDaemon(opts) {
         for (const m of sent.messages) if (m.entry) patchEntry(m.entry, { delivered: true });
       }
       if (session && after === void 0) {
-        const waiting = store.list(["pending", "acknowledged"]).filter((a) => a.status === "pending" || !claims.has(a.id));
+        const waiting = store.list(["pending", "acknowledged"]).filter((a) => (a.status === "pending" || !claims.has(a.id)) && !(targets.has(a.id) && targets.get(a.id) !== session && sessions.get(targets.get(a.id))?.connected));
         if (waiting.length) return delivered(session, { annotations: waiting, cursor: hub.cursor, inbox: hub.drain(session) });
       }
       let closed = false;
@@ -8956,8 +8975,9 @@ async function startDaemon(opts) {
       return ok({ code: `${port}-${pairing.code}`, expiresAt: new Date(pairing.expires).toISOString() });
     }
     if (method === "POST" && p === "/pair/complete") {
-      const ext = extensionId(req.headers.origin);
-      if (!ext) throw new HttpError(403, "pairing is for the Chrome extension");
+      const origin = req.headers.origin;
+      const ext = extensionId(origin) ?? (origin && localOrigin(origin) ? `page:${origin}` : void 0);
+      if (!ext) throw new HttpError(403, "pairing is for the Chrome extension and pages on localhost");
       const body = await readJson(req);
       const given = typeof body?.code === "string" ? body.code.trim().replace(/^\d+-/, "") : "";
       if (!pairing || pairing.expires < Date.now()) {
@@ -38867,14 +38887,14 @@ ${texts.join("\n\n---\n\n")}` }] };
     }
   });
   register("pair_extension", {
-    title: "Pair the Chrome extension",
-    description: "Creates a one-time code that pairs the Agentic UI Chrome extension with this project's bridge. Use only when the developer asks to pair or connect the extension."
+    title: "Pair the toolbar or the Chrome extension",
+    description: "Creates a one-time code that pairs the Agentic UI toolbar in a localhost dev page, or the Agentic UI Chrome extension, with this project's bridge, so notes come to this session. Use only when the developer asks to pair or connect the toolbar or the extension."
   }, async () => {
     try {
       const code = await session.pairingCode();
       return text([
         `Pairing code: ${code}`,
-        `Show the developer this code exactly. In Chrome, they open the Agentic UI extension's settings, choose their localhost site, enter the code under "Claude Code bridge" and click Pair.`,
+        'Show the developer this code exactly. In the Agentic UI toolbar on their dev page (npm run dev), they click Claude on the bar, enter the code and click Pair. With the Chrome extension instead, they open its settings, choose their localhost site, enter the code under "Claude Code bridge" and click Pair.',
         "The code works once and expires in 5 minutes."
       ].join("\n\n"));
     } catch (err) {
@@ -39261,7 +39281,7 @@ Commands:
   setup    Connect another coding agent to the bridge: ${SETUP_AGENTS.join(", ")}
            (Claude Code uses the agentic-ui plugin instead)
   stop     Stop this project's bridge daemon
-  pair     Print a code to pair the Chrome extension with this project's bridge
+  pair     Print a code to pair the toolbar in a dev page, or the Chrome extension, with this project's bridge
   config   Print this project's bridge config, creating it if missing
 
 The project root is the nearest folder with .agentic-ui/local.json, else the git root.`;
@@ -39309,8 +39329,10 @@ Pairing code for ${path8.basename(root)}:
 
     ${code}
 
-In Chrome, open your app's localhost page, click the Agentic UI extension,
-open its settings, and enter this code in the site's pairing box.
+The Agentic UI toolbar in your app (npm run dev): click Claude on its bar
+and enter this code.
+The Chrome extension: on your app's localhost page, open the extension's
+settings and enter it in the site's pairing box.
 The code works once and expires in 5 minutes.
 `);
 }

@@ -7,7 +7,7 @@ One install has everything: the toolbar, its build plugin for Vite, Next.js and 
 ## 1. Install
 
 ```sh
-npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.6.0"
+npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.7.0"
 ```
 
 Pin the tag so `npm ci` stays reproducible. pnpm and yarn take the same spec. For a private repository, the machine (and CI) needs git access to it.
@@ -58,19 +58,17 @@ The replay records the page itself (its DOM, with rrweb), not the screen: no sha
 
 ## A tester's notes on your own copy
 
-A tester downloads their notes as **JSON** (a `.zip` when they have screenshots) and sends you the file. In your development build, open **Notes** and click **Import › From a file…**: their notes show as pins on the same pages of your local app, in the linked-site colour, with their screenshots and details. They arrive as drafts. With the Claude Code connection (below), click **Claude Code** on the bar and they go straight to it, with their screenshots. Without it, **Copy** puts them on the clipboard with every detail, ready to paste into Claude Code or another coding agent. Importing the same file again adds nothing twice.
+A tester downloads their notes as **PDF** or **JSON** (a `.zip` when they have screenshots) and sends you the file. The PDF carries the notes inside it as an attachment, so it imports just like the JSON; PDFs made before 0.6.1 don't, and can't be imported. In your development build, open **Notes** and click **Import › From a file…**: their notes show as pins on the same pages of your local app, in the linked-site colour, with their screenshots and details. They arrive as drafts. With the Claude Code connection (below), click **Claude Code** on the bar and they go straight to it, with their screenshots. Without it, **Copy** puts them on the clipboard with every detail, ready to paste into Claude Code or another coding agent. Importing the same file again adds nothing twice.
 
 Import is on in development only. `features: { import: true }` offers it in other builds too, and `import: false` turns it off.
 
 ## Claude Code, in development
 
-```sh
-npx agentic-ui init --claude
-```
+In development builds (`npm run dev`), notes can go straight to Claude Code: the ones you make, and the testers' notes you import. Claude gets each note's element, source file, screenshot and problems, works on it, and its status and replies show on the pin.
 
-This connects the toolbar in `npm run dev` to Claude Code: notes you make, and testers' notes you import, go to Claude with one click on **Claude Code**, with their elements, source files, screenshots and problems. In Claude Code, ask it to "fix the pending UI notes"; it marks each note done (or asks you on its pin) as it works.
+**Pair from the toolbar.** Click **Connect Claude** on the bar. In a Claude Code session in the project, type `/agentic-ui:pair` (with the agentic-ui Claude Code plugin), or run `npx agentic-ui-bridge pair` in the project. Enter the code it shows and click **Pair**. The pairing stays in that browser until you click **Disconnect**.
 
-init adds:
+**Or connect it for good** with `npx agentic-ui init --claude`, which adds:
 
 | File | What it is |
 |---|---|
@@ -79,7 +77,9 @@ init adds:
 | `.env.development.local` | The same port and token for the dev server. Git-ignored. |
 | `.claude/skills/fix-ui-annotations/SKILL.md` | The skill Claude uses for the notes. |
 
-Only development builds can reach Claude: staging and production builds don't read `.env.development.local`, so they carry no port or token, and the toolbar there has no Claude Code button. The bridge listens on 127.0.0.1 only and answers only requests with the token. Running `init` again keeps the connection. Not available for the Angular CLI yet.
+**Which session gets them.** Click the Claude button (its dot is green while a session is open) to see the project's Claude Code sessions. **Any session** sends each note to the first session that takes it; pick one to send notes to that session alone. If it closes before taking them, any session can. Then click **Send to Claude Code** on the bar, or on a note, and ask Claude to "fix the pending UI notes".
+
+Only development builds can reach Claude: the Claude button comes with `features.agent`, which is on in development only, and staging and production builds don't read `.env.development.local`, so they carry no port or token. The bridge listens on 127.0.0.1 only; a pairing's token works only from the page that paired. Not available for the Angular CLI yet.
 
 ## The config
 

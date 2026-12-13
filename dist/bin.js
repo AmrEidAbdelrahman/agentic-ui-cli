@@ -898,7 +898,9 @@ ${claude ? `Claude Code, in development:
   2. npm run dev, leave a note (or import a tester's export from Notes), and click
      Claude Code on the bar. In Claude Code: "fix the pending UI notes".
 
-` : `Want notes to go straight to Claude Code in development? Run: npx agentic-ui init --claude
+` : `Claude Code in development: click Connect Claude on the toolbar and enter the code
+/agentic-ui:pair shows in a Claude Code session. Or connect it here for good:
+npx agentic-ui init --claude
 
 `}${config} decides which builds get the toolbar and what it does.
 `);

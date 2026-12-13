@@ -272,7 +272,9 @@ function buildTextExport(format, sites, when = /* @__PURE__ */ new Date(), opts 
 
 // packages/export/src/pdf.ts
 var PAGE = { width: 595.28, height: 841.89 };
-function buildPdf(pages) {
+var PDF_NOTES_KEY = "/AgenticUINotes";
+var pdfString = (s) => `(${s.replace(/[\\()]/g, (c) => `\\${c}`).replace(/[^\x20-\x7e]/g, "_")})`;
+function buildPdf(pages, attachment) {
   const enc = new TextEncoder();
   const parts = [];
   const offsets = [];
@@ -290,8 +292,9 @@ function buildPdf(pages) {
     push("\nendobj\n");
   };
   const pageId = (i) => 3 + i * 3;
+  const fileId = 3 + pages.length * 3;
   push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
-  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(1, attachment ? `<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [${pdfString(attachment.name)} ${fileId + 1} 0 R] >> >> >>` : "<< /Type /Catalog /Pages 2 0 R >>");
   obj(2, `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${pageId(i)} 0 R`).join(" ")}] >>`);
   const w = PAGE.width.toFixed(2), hgt = PAGE.height.toFixed(2);
   pages.forEach((p, i) => {
@@ -311,7 +314,14 @@ stream
       "\nendstream"
     );
   });
-  const count = 3 + pages.length * 3;
+  if (attachment) {
+    const data = typeof attachment.data === "string" ? enc.encode(attachment.data) : attachment.data;
+    obj(fileId, `<< /Type /EmbeddedFile /Subtype /${attachment.type.replace("/", "#2F")} ${PDF_NOTES_KEY} true /Length ${data.length} >>
+stream
+`, data, "\nendstream");
+    obj(fileId + 1, `<< /Type /Filespec /F ${pdfString(attachment.name)} /UF ${pdfString(attachment.name)} /Desc (Notes for the Agentic UI toolbar's Import) /EF << /F ${fileId} 0 R >> >>`);
+  }
+  const count = fileId + (attachment ? 2 : 0);
   const xref = size;
   push(`xref
 0 ${count}
@@ -363,7 +373,7 @@ function wrap(ctx, text, width) {
   }
   return out;
 }
-async function renderPdf(list, when, onPage) {
+async function renderPdf(list, when, onPage, attachment) {
   const pages = [];
   const W = PAGE.width, H = PAGE.height, contentW = W - MARGIN * 2;
   let canvas, ctx;
@@ -464,7 +474,7 @@ async function renderPdf(list, when, onPage) {
     y += 12;
   }
   await finish();
-  return buildPdf(pages);
+  return buildPdf(pages, attachment);
 }
 
 // packages/export/src/read.ts
@@ -509,11 +519,29 @@ function dataUrl(bytes, type) {
   for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
   return `data:${type};base64,${btoa(bin)}`;
 }
+var isPdf = (b) => b.length > 5 && new TextDecoder().decode(b.subarray(0, 5)) === "%PDF-";
+function pdfNotes(b) {
+  var _a;
+  const text = new TextDecoder("latin1").decode(b);
+  const key = text.indexOf(`${PDF_NOTES_KEY} true`);
+  if (key < 0) return null;
+  const dict = text.slice(text.lastIndexOf("<<", key), text.indexOf(">>", key) + 2);
+  const length = Number((_a = /\/Length (\d+)/.exec(dict)) == null ? void 0 : _a[1]);
+  const start = /stream\r?\n/.exec(text.slice(text.indexOf(">>", key)));
+  if (!length || !start) return null;
+  const from = text.indexOf(">>", key) + start.index + start[0].length;
+  return b.subarray(from, from + length);
+}
 var isZip = (b) => b.length > 4 && b[0] === 80 && b[1] === 75 && b[2] === 3 && b[3] === 4;
 async function readExport(data, name = "notes.json", now = /* @__PURE__ */ new Date()) {
   var _a, _b, _c;
   let text;
   let files = /* @__PURE__ */ new Map();
+  if (typeof data !== "string" && isPdf(data)) {
+    const inside = pdfNotes(data);
+    if (!inside) throw new Error("This PDF has no notes inside it: it was made before PDFs could be imported. Ask for a new PDF, or the JSON download.");
+    return readExport(inside, name, now);
+  }
   if (typeof data !== "string" && isZip(data)) {
     files = await unzip(data);
     const json = [...files.keys()].find((k) => k.toLowerCase().endsWith(".json"));
@@ -526,7 +554,7 @@ async function readExport(data, name = "notes.json", now = /* @__PURE__ */ new D
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error("The file isn't JSON: export the notes as JSON (or the ZIP that comes with screenshots).");
+    throw new Error("This isn't a notes file: import the PDF or JSON download (or the ZIP that comes with screenshots).");
   }
   const at = now.toISOString();
   const imported = (env) => ({ file: name, at, ...env ? { env } : {} });
@@ -571,8 +599,12 @@ var FORMAT_LABELS = {
 async function buildExport(format, sites, opts = {}) {
   const when = opts.when ?? /* @__PURE__ */ new Date();
   if (format !== "pdf") return buildTextExport(format, sites, when, opts);
-  const data = await renderPdf(rows(sites, opts), when, opts.onPage);
+  const data = await renderPdf(rows(sites, opts), when, opts.onPage, notesAttachment(sites, when, opts));
   return { name: fileName(sites, "pdf", when), type: "application/pdf", data };
+}
+function notesAttachment(sites, when, opts = {}) {
+  const file = buildTextExport("json", sites, when, opts);
+  return { name: file.name, type: file.type, data: file.data };
 }
 function download(file) {
   const part = typeof file.data === "string" ? file.data : new Uint8Array(file.data);
@@ -592,6 +624,7 @@ function siteOf(notes, origin, env) {
 export {
   FORMAT_LABELS,
   PAGE,
+  PDF_NOTES_KEY,
   buildExport,
   buildPdf,
   buildTextExport,
@@ -602,6 +635,7 @@ export {
   describeTarget,
   download,
   fileName,
+  notesAttachment,
   readExport,
   renderPdf,
   rows,

@@ -1,4 +1,5 @@
 import { type ImproveDraft, type TeamRules, type Adapter, type Annotation, type Handler, type Rect, type Target, type TeamAction, type TeamActionResult, type TeamNote, type TeamStatusList, type FlowCounts, type FlowEvent } from '../core/index.js';
+import type { AgentLink } from './agent-link.js';
 import { type PageProblem } from './problems.js';
 import { type Settings, type ToolbarStorage } from './store.js';
 export interface InitOptions {
@@ -25,6 +26,13 @@ export interface InitOptions {
         notes: Annotation[];
         origins: string[];
     }>;
+    /**
+     * Claude Code in development: the Claude panel pairs this page with a session's bridge (a code
+     * from /agentic-ui:pair), shows the project's sessions, and picks the one that gets notes.
+     */
+    agentLink?: AgentLink;
+    /** A panel to open once mounted (the host mounts again after pairing). */
+    initialPanel?: 'claude';
     /** Team-wide defaults; a developer's saved settings override them. */
     defaults?: Partial<Settings>;
     /** Settings fixed to `defaults`: left out of the settings panel, and saved values ignored. */
@@ -383,6 +391,9 @@ export declare class Toolbar implements ToolbarController {
     /** Questions and permission requests already put in front of the user, so each pops up once. */
     private readonly shownAsks;
     private panel;
+    /** The Claude panel's pairing form. */
+    private pairing;
+    private claudePoll;
     /** The next flow records a replay too: the site's default until the tester picks. */
     private flowReplay;
     private recordingShortcut;
@@ -475,6 +486,15 @@ export declare class Toolbar implements ToolbarController {
     /** Updates the recording time in place: redrawing the bar every second would steal hover and focus. */
     private tickFlow;
     openNote(id: string): void;
+    /**
+     * Opens a note's page: the same path here, for a note from a linked or imported site. The note
+     * opens once that page has loaded (wantedNote), or right away when only the hash route changed.
+     */
+    private goToNote;
+    /** The note goToNote asked for, once its page is showing. */
+    private openWantedNote;
+    /** For a note whose element isn't on the page: where the tester had scrolled to when they wrote it. */
+    private scrollToWhere;
     openTeamNote(key: string, opts?: {
         send?: boolean;
     }): void;
@@ -717,9 +737,13 @@ export declare class Toolbar implements ToolbarController {
     private notesClicked;
     private togglePanel;
     private renderPanel;
+    /** The Claude panel: sessions checked every few seconds while it's open. */
+    private openClaude;
+    private closeClaude;
+    private renderClaude;
     private panelHead;
     private renderList;
-    /** A tester's export file: JSON, or the ZIP with screenshots. */
+    /** A tester's download: the PDF, the JSON, or the JSON's ZIP with screenshots. */
     private importButton;
     private runImport;
     private runDownload;

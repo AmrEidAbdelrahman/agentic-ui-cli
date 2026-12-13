@@ -101,6 +101,16 @@ function load() {
   }
 }
 var LOG = "__agenticUIProblems";
+function ownRequest(input, init2) {
+  try {
+    const headers = new Headers((init2 == null ? void 0 : init2.headers) ?? (input instanceof Request ? input.headers : void 0));
+    if (headers.has("x-agentic-ui-token")) return true;
+    const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+    return u.hostname === "127.0.0.1" && u.pathname === "/pair/complete";
+  } catch {
+    return false;
+  }
+}
 function watchProblems(opts) {
   var _a;
   const g = globalThis;
@@ -201,6 +211,7 @@ function watchProblems(opts) {
     const originalFetch = window.fetch;
     window.fetch = async function(...args) {
       const [input, init2] = args;
+      if (ownRequest(input, init2)) return originalFetch.apply(this, args);
       let method = "GET";
       let url = "";
       try {
@@ -767,6 +778,27 @@ button.link { border: 0; padding: 0; margin-left: 4px; background: none; font: i
 .note { padding: 0 16px 6px; color: var(--muted); font-size: 12px; }
 .downloads { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 8px 8px 16px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12px; }
 .downloads > span { margin-right: 4px; }
+.btn.claude { position: relative; }
+.btn.claude .cdot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--surface); background: var(--faint); }
+.btn.claude:not(.icon) .cdot { position: static; border: 0; margin-left: -2px; }
+.btn.claude .cdot.on { background: var(--resolved); }
+.btn.claude .cdot.idle { background: var(--ack); }
+.btn.claude .cdot.warn { background: var(--danger); }
+.claude-help { padding: 4px 16px 10px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.claude-help p { margin: 0 0 8px; }
+.claude-help ol { margin: 0 0 8px; padding-left: 18px; }
+.claude-help code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; padding: 1px 4px; border-radius: 4px; background: var(--hover); color: var(--fg); }
+.pair-row { display: flex; gap: 6px; }
+.pair-row .pair-code { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.04em; }
+.pair-error { color: var(--danger); margin: 8px 0 0; }
+.sessions { display: grid; gap: 4px; padding: 0 8px 10px; }
+.session { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border-radius: 8px; cursor: pointer; }
+.session:hover { background: var(--hover); }
+.session.on { background: var(--accent-soft); }
+.session input { margin-top: 2px; accent-color: var(--accent); }
+.session-text { display: grid; gap: 1px; font-size: 12.5px; }
+.session-text strong { color: var(--fg); font-weight: 600; }
+.session-text span { color: var(--faint); font-size: 11.5px; }
 .import-empty { display: flex; align-items: center; gap: 4px; margin-top: 8px; color: var(--faint); font-size: 12px; }
 .meta .imported { color: var(--faint); }
 .downloads .spinner { margin-right: 4px; }
@@ -1258,6 +1290,12 @@ function hostOf(a) {
     return "another site";
   }
 }
+function sessionLine(x) {
+  const since = new Date(x.startedAt);
+  const at = Number.isNaN(since.getTime()) ? "" : `since ${String(since.getHours()).padStart(2, "0")}:${String(since.getMinutes()).padStart(2, "0")}`;
+  return [x.client, at].filter(Boolean).join(" \xB7 ");
+}
+var WANTED_NOTE = "agentic-ui:open-note";
 function noteOrigin(a) {
   try {
     return new URL(a.page.url).origin;
@@ -1486,6 +1524,9 @@ var Toolbar = class {
   /** Questions and permission requests already put in front of the user, so each pops up once. */
   shownAsks = /* @__PURE__ */ new Set();
   panel = "none";
+  /** The Claude panel's pairing form. */
+  pairing = { busy: false, code: "" };
+  claudePoll;
   /** The next flow records a replay too: the site's default until the tester picks. */
   flowReplay = null;
   recordingShortcut = false;
@@ -1545,6 +1586,7 @@ var Toolbar = class {
     this.linkImported();
     void this.store.ready.then(() => {
       if (this.linkImported()) this.render();
+      this.openWantedNote();
     });
     this.settingsKey = options.settingsKey ?? `${prefix}:settings`;
     const settings = readSettings(this.settingsKey, options.defaults ?? {}, this.storage);
@@ -1650,6 +1692,12 @@ var Toolbar = class {
       this.flowCounts = problemCounts(options.problems.list());
     }
     if ((_b = options.flow) == null ? void 0 : _b.running) this.setFlow(options.flow.running);
+    const link = options.agentLink;
+    if (link) {
+      this.cleanups.push(link.subscribe(() => this.render()), () => clearInterval(this.claudePoll));
+      void link.refresh();
+      if (options.initialPanel === "claude") this.openClaude();
+    }
     void this.store.ready.then(() => this.connectHandlers());
     this.refreshAvailability();
     this.render();
@@ -2194,10 +2242,57 @@ var Toolbar = class {
         this.toast("That note isn't on this site any more.", true);
         return;
       }
-      el == null ? void 0 : el.scrollIntoView({ block: "center", behavior: "smooth" });
+      if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+      else this.scrollToWhere(a);
       this.openPopover({ target: a.target, anchor: el, editing: a.id });
     };
     attempt();
+  }
+  /**
+   * Opens a note's page: the same path here, for a note from a linked or imported site. The note
+   * opens once that page has loaded (wantedNote), or right away when only the hash route changed.
+   */
+  goToNote(a) {
+    let url;
+    try {
+      url = new URL(a.page.url);
+    } catch {
+      this.toast("This note's page address can't be opened.", true);
+      return;
+    }
+    if (url.origin !== location.origin && !this.linked.has(url.origin)) {
+      this.toast(`This note is on ${url.host}.`, true);
+      return;
+    }
+    const there = `${location.origin}${url.pathname}${url.search}${a.page.hashRoute ?? ""}`;
+    try {
+      sessionStorage.setItem(WANTED_NOTE, a.id);
+    } catch {
+    }
+    location.assign(there);
+    setTimeout(() => this.openWantedNote(), 300);
+  }
+  /** The note goToNote asked for, once its page is showing. */
+  openWantedNote() {
+    let id = null;
+    try {
+      id = sessionStorage.getItem(WANTED_NOTE);
+    } catch {
+      return;
+    }
+    const a = id ? this.store.get(id) : void 0;
+    if (!id || !a || !this.here(a)) return;
+    try {
+      sessionStorage.removeItem(WANTED_NOTE);
+    } catch {
+    }
+    this.openNote(id);
+  }
+  /** For a note whose element isn't on the page: where the tester had scrolled to when they wrote it. */
+  scrollToWhere(a) {
+    var _a, _b;
+    const y = (_b = (_a = a.details) == null ? void 0 : _a.scroll) == null ? void 0 : _b.y;
+    if (typeof y === "number") scrollTo({ top: y, behavior: "smooth" });
   }
   openTeamNote(key, opts) {
     this.wantedTeam = key;
@@ -3587,7 +3682,10 @@ var Toolbar = class {
     }
     if (url.origin !== location.origin && !this.linked.has(url.origin)) return null;
     const there = url.pathname + (a.page.hashRoute ?? "");
-    return this.here(a) ? h("div", { class: "elsewhere" }, "Its element isn't showing on the page right now.") : h("div", { class: "elsewhere" }, "This note is on ", h("a", { href: location.origin + there }, there));
+    return this.here(a) ? h("div", { class: "elsewhere" }, "Its element isn't showing on the page right now.") : h("div", { class: "elsewhere" }, "This note is on ", h("a", { href: location.origin + there, onclick: (e) => {
+      e.preventDefault();
+      this.goToNote(a);
+    } }, there));
   }
   askBox(a, ask, p) {
     var _a, _b;
@@ -4824,6 +4922,22 @@ ${t.annotation.comment}`,
         onclick: () => void this.sendWith(hd)
       }, sending ? h("span", { class: "spinner" }) : icon(handlerIcon(hd), 15), h("span", { class: "lbl" }, sending ? "Sending\u2026" : hd.label)));
     }
+    const link = this.options.agentLink;
+    if (link) {
+      const st = link.state();
+      const live = st.sessions.length;
+      const dot = st.via === null ? "off" : st.reachable === false ? "warn" : live ? "on" : st.reachable ? "idle" : "off";
+      const tip = st.via === null ? "Connect a Claude Code session" : st.reachable === false ? "Claude Code isn't running for this project" : live ? `Claude Code: ${live} session${live === 1 ? "" : "s"}${st.target ? ", one picked" : ""}` : "Claude Code: no session open";
+      if (enabled.length === 0) bar.append(h("span", { class: "sep" }));
+      bar.append(h("button", {
+        class: `btn claude${this.panel === "claude" ? " on" : ""}${st.via === null ? "" : " icon"}`,
+        "data-action": "claude",
+        "aria-expanded": String(this.panel === "claude"),
+        "aria-label": tip,
+        "data-tip": tip,
+        onclick: () => this.panel === "claude" ? this.closeClaude() : this.openClaude()
+      }, icon("agent", 15), h("i", { class: `cdot ${dot}` }), st.via === null ? h("span", { class: "lbl" }, "Connect Claude") : null));
+    }
     const locked = this.options.locked ?? [];
     const hasSettings = locked.length < 4 || this.handlers.some((hd) => {
       var _a2;
@@ -4926,6 +5040,7 @@ ${t.annotation.comment}`,
     });
   }
   togglePanel(p) {
+    if (this.panel === "claude") clearInterval(this.claudePoll);
     this.panel = this.panel === p ? "none" : p;
     this.recordingShortcut = false;
     if (this.panel !== "none") this.refreshAvailability();
@@ -4945,6 +5060,7 @@ ${t.annotation.comment}`,
     if (this.panel === "settings") this.renderSettings(panel);
     if (this.panel === "problems") this.renderProblems(panel);
     if (this.panel === "flow-mode") this.renderFlowMode(panel);
+    if (this.panel === "claude") this.renderClaude(panel);
     if (flow) this.renderFlowForm(panel);
     if (field) {
       const el = panel.querySelector(`[data-field="${field}"]`);
@@ -4953,6 +5069,121 @@ ${t.annotation.comment}`,
         if (caret) el.setSelectionRange(caret[0], caret[1]);
       }
     }
+  }
+  /** The Claude panel: sessions checked every few seconds while it's open. */
+  openClaude() {
+    const link = this.options.agentLink;
+    if (!link) return;
+    this.panel = "claude";
+    clearInterval(this.claudePoll);
+    void link.refresh();
+    this.claudePoll = setInterval(() => {
+      if (this.panel === "claude") void link.refresh();
+      else clearInterval(this.claudePoll);
+    }, 3e3);
+    this.render();
+  }
+  closeClaude() {
+    clearInterval(this.claudePoll);
+    this.panel = "none";
+    this.render();
+  }
+  renderClaude(panel) {
+    const link = this.options.agentLink;
+    const st = link.state();
+    panel.append(this.panelHead("Claude Code", st.project ? h("span", { class: "count" }, st.project) : void 0));
+    if (st.via === null) {
+      const input = h("input", {
+        type: "text",
+        class: "pair-code",
+        "data-field": "pair-code",
+        placeholder: "47101-123456",
+        inputmode: "numeric",
+        autocomplete: "off",
+        "aria-label": "Pairing code",
+        value: this.pairing.code,
+        oninput: () => {
+          this.pairing.code = input.value;
+        },
+        onkeydown: (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            void pair();
+          }
+        }
+      });
+      const pair = async () => {
+        if (this.pairing.busy || !input.value.trim()) return;
+        this.pairing = { busy: true, code: input.value };
+        this.render();
+        try {
+          await link.pair(input.value);
+          this.pairing = { busy: false, code: "" };
+        } catch (e) {
+          this.pairing = { busy: false, code: input.value, error: e instanceof Error ? e.message : String(e) };
+          this.render();
+        }
+      };
+      panel.append(
+        h(
+          "div",
+          { class: "claude-help" },
+          h("p", {}, "Pair this page with Claude Code to send it notes, yours and the ones you import."),
+          h(
+            "ol",
+            {},
+            h("li", {}, "In Claude Code, in this project, type ", h("code", {}, "/agentic-ui:pair"), ". Or run ", h("code", {}, "npx agentic-ui-bridge pair"), " in the project."),
+            h("li", {}, "Enter the code it shows:")
+          ),
+          h(
+            "div",
+            { class: "pair-row" },
+            input,
+            h(
+              "button",
+              { class: "btn sm primary", "data-action": "pair", disabled: this.pairing.busy, onclick: () => void pair() },
+              this.pairing.busy ? h("span", { class: "spinner" }) : null,
+              "Pair"
+            )
+          ),
+          this.pairing.error ? h("p", { class: "pair-error", role: "alert" }, this.pairing.error) : null
+        )
+      );
+      return;
+    }
+    if (st.reachable === false) {
+      panel.append(h("div", { class: "claude-help" }, h(
+        "p",
+        { class: "pair-error" },
+        `Claude Code isn't running for ${st.project ?? "this project"}. Start it in the project folder${st.via === "paired" ? ", or pair again with a new code" : ""}.`
+      )));
+    } else if (st.reachable && st.sessions.length === 0) {
+      panel.append(h("div", { class: "claude-help" }, h("p", {}, `No Claude Code session is open in ${st.project ?? "the project"}. Start one there: notes you send now wait for it.`)));
+    }
+    if (st.sessions.length) {
+      const pick = (id) => link.setTarget(id);
+      const option = (id, title, sub) => h(
+        "label",
+        { class: `session${st.target === id ? " on" : ""}` },
+        h("input", { type: "radio", name: "claude-target", "data-session": id ?? "any", checked: st.target === id, onchange: () => pick(id) }),
+        h("span", { class: "session-text" }, h("strong", {}, title), h("span", {}, sub))
+      );
+      panel.append(
+        h("h3", {}, "Notes go to"),
+        h(
+          "div",
+          { class: "sessions", role: "radiogroup", "aria-label": "Claude Code session that gets notes" },
+          option(null, "Any session", st.sessions.length > 1 ? "The first to take each note" : "The one that's open, or the next you start"),
+          ...st.sessions.map((x, i) => option(x.id, `${x.agent ?? "Claude Code"} ${st.sessions.length > 1 ? i + 1 : ""}`.trim(), sessionLine(x)))
+        )
+      );
+    }
+    panel.append(h(
+      "div",
+      { class: "panel-foot" },
+      h("span", {}, st.via === "env" ? "Connected by init --claude (.env.development.local)" : "Paired in this browser"),
+      st.via === "paired" ? h("button", { class: "btn sm ghost", "data-action": "unpair", onclick: () => link.unpair() }, "Disconnect") : null
+    ));
   }
   panelHead(title, extra) {
     return h(
@@ -4990,7 +5221,12 @@ ${t.annotation.comment}`,
           {
             class: "body",
             onclick: () => {
+              if (!this.here(a)) {
+                this.goToNote(a);
+                return;
+              }
               if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+              else this.scrollToWhere(a);
               this.openPopover({ target: a.target, anchor: el, editing: a.id });
             }
           },
@@ -5055,11 +5291,11 @@ ${t.annotation.comment}`,
       ), panel.querySelector(".panel-foot"));
     }
   }
-  /** A tester's export file: JSON, or the ZIP with screenshots. */
+  /** A tester's download: the PDF, the JSON, or the JSON's ZIP with screenshots. */
   importButton() {
     const input = h("input", {
       type: "file",
-      accept: ".json,.zip,application/json,application/zip",
+      accept: ".pdf,.json,.zip,application/pdf,application/json,application/zip",
       hidden: true,
       onchange: () => {
         var _a;
@@ -5923,6 +6159,98 @@ function resolveUi(u, errors) {
   return out;
 }
 
+// packages/toolbar/src/agent-link.ts
+var PAIRING = "agentic-ui:claude-pairing";
+var TARGET = "agentic-ui:claude-target";
+function readPairing() {
+  try {
+    const v = JSON.parse(localStorage.getItem(PAIRING) ?? "null");
+    return v && typeof v.port === "number" && typeof v.token === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+var isMcp = (h2) => h2.name === "mcp" && typeof h2.sessions === "function";
+async function agentLink(handlers, changed) {
+  const fromEnv = handlers.find(isMcp) ?? null;
+  let paired = null;
+  const make = async (p) => (await import("./claude.js")).mcp({ port: p.port, token: p.token });
+  const stored = fromEnv ? null : readPairing();
+  if (stored) paired = await make(stored);
+  const listeners = /* @__PURE__ */ new Set();
+  let target = null;
+  try {
+    target = localStorage.getItem(TARGET);
+  } catch {
+  }
+  let st = { via: fromEnv ? "env" : paired ? "paired" : null, reachable: null, ...(stored == null ? void 0 : stored.project) ? { project: stored.project } : {}, sessions: [], target: null };
+  const current = () => fromEnv ?? paired;
+  const notify = () => {
+    for (const fn of listeners) {
+      try {
+        fn();
+      } catch {
+      }
+    }
+  };
+  const apply = () => {
+    var _a;
+    const live = st.sessions.some((s) => s.id === target) ? target : null;
+    (_a = current()) == null ? void 0 : _a.setSession(live);
+    st = { ...st, target: live };
+  };
+  const link = {
+    state: () => st,
+    async refresh() {
+      const h2 = current();
+      if (!h2) return;
+      try {
+        const feed = await h2.sessions();
+        st = { ...st, reachable: true, project: feed.project, sessions: feed.sessions.filter((s) => s.connected).sort((a, b) => a.startedAt.localeCompare(b.startedAt)) };
+      } catch {
+        st = { ...st, reachable: false, sessions: [] };
+      }
+      apply();
+      notify();
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    async pair(code) {
+      const { pairBridge } = await import("./claude.js");
+      const p = await pairBridge(code);
+      try {
+        localStorage.setItem(PAIRING, JSON.stringify(p));
+      } catch {
+      }
+      paired = await make(p);
+      st = { via: "paired", reachable: null, project: p.project, sessions: [], target: null };
+      changed();
+    },
+    unpair() {
+      try {
+        localStorage.removeItem(PAIRING);
+      } catch {
+      }
+      paired = null;
+      st = { via: fromEnv ? "env" : null, reachable: null, sessions: [], target: null };
+      changed();
+    },
+    setTarget(id) {
+      target = id;
+      try {
+        if (id) localStorage.setItem(TARGET, id);
+        else localStorage.removeItem(TARGET);
+      } catch {
+      }
+      apply();
+      notify();
+    }
+  };
+  return { link, handler: current };
+}
+
 // packages/toolbar/src/start.ts
 var AGENT_HANDLERS = ["mcp"];
 var COPY_HANDLER = "clipboard";
@@ -5960,9 +6288,20 @@ function start(input, extras = {}) {
   const c = config;
   if (c.features.console || c.features.network) problems = watchProblems({ console: c.features.console, network: c.features.network });
   if (c.features.deviceInfo) journey = watchJourney();
-  void allowed(c.access).then((ok) => {
-    if (ok && !stopped) toolbar = init(toolbarOptions(c, extras, { problems, journey, toolbar: () => toolbar }));
-    else letGo();
+  void allowed(c.access).then(async (ok) => {
+    if (!ok || stopped) {
+      letGo();
+      return;
+    }
+    const agent = c.features.agent ? await agentLink(extras.handlers ?? [], () => {
+      if (!stopped) mount("claude");
+    }).catch(() => null) : null;
+    const mount = (panel) => {
+      const own = agent == null ? void 0 : agent.handler();
+      const handlers = [...(extras.handlers ?? []).filter((hd) => hd.name !== "mcp"), ...own ? [own] : []];
+      toolbar = init(toolbarOptions(c, { ...extras, handlers, ...agent ? { agentLink: agent.link } : {}, ...panel ? { initialPanel: panel } : {} }, { problems, journey, toolbar: () => toolbar }));
+    };
+    if (!stopped) mount();
   });
   return handle;
 }
@@ -6002,14 +6341,14 @@ function toolbarOptions(config, extras = {}, runtime = {}) {
       id: format,
       label: DOWNLOAD_LABELS[format],
       async run(notes) {
-        const x = await import("./src-PHVZMNIX.js");
+        const x = await import("./src-O2T4ZMOI.js");
         x.download(await x.buildExport(format, x.siteOf(notes, location.origin, config.badge ?? config.environment)));
       }
     })) } : {},
     ...shots ? { maxScreenshots: shots.max } : {},
     // The reader loads on the first import.
     ...f.import && !extras.importNotes ? { importNotes: async (file) => {
-      const { readExport } = await import("./src-PHVZMNIX.js");
+      const { readExport } = await import("./src-O2T4ZMOI.js");
       return readExport(new Uint8Array(await file.arrayBuffer()), file.name);
     } } : {},
     ...log && !extras.problems ? { problems: { list: () => log.list(), subscribe: (fn) => log.subscribe(fn), prepare: withBuild } } : {},
