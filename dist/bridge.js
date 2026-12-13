@@ -9128,15 +9128,19 @@ var DaemonClient = class {
    * (the plugin was updated) is stopped and replaced, so new endpoints exist.
    */
   async ensureRunning() {
-    const api = await this.api();
-    if (api !== null && api >= BRIDGE_API) return;
-    if (api !== null && !await this.stopOld()) return;
-    this.spawnDaemon();
-    for (let i = 0; i < 50; i++) {
-      await new Promise((r) => setTimeout(r, 100));
-      if (await this.healthy()) return;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const api = await this.api();
+      if (api !== null && api >= BRIDGE_API) return;
+      if (api !== null && !await this.stopOld()) return;
+      this.spawnDaemon();
+      let up = false;
+      for (let i = 0; i < 50 && !up; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        up = await this.healthy();
+      }
+      if (!up) throw new Error(`the bridge daemon didn't start; see ${bridgePaths(this.root).log}`);
+      await new Promise((r) => setTimeout(r, 300));
     }
-    throw new Error(`the bridge daemon didn't start; see ${bridgePaths(this.root).log}`);
   }
   /** Stops the project's daemon through its pid file and waits for the port to free up. */
   async stopOld() {
@@ -38650,7 +38654,9 @@ var BridgeSession = class {
     return `/sessions/${encodeURIComponent(this.id)}${suffix}`;
   }
   /** The agent connected; `client` is its name and version, e.g. "claude-code 2.1.4". */
+  greeting = {};
   async hello(client, agent) {
+    this.greeting = { ...client ? { client } : {}, ...agent ? { agent } : {} };
     const name = agent ?? this.agent;
     await this.client.call("POST", this.path(), { ...client ? { client } : {}, ...name ? { agent: name } : {} });
   }
@@ -38745,6 +38751,8 @@ var BridgeSession = class {
   }
   /** A one-time code that pairs the Chrome extension with this project's bridge. */
   async pairingCode() {
+    await this.client.ensureRunning();
+    await this.hello(this.greeting.client, this.greeting.agent);
     return (await this.client.call("POST", "/pair/start", { session: this.id })).code;
   }
   /** Shows the agent's tool approval prompt in the browser; the verdict comes back in the inbox. */
