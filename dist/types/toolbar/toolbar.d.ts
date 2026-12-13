@@ -17,6 +17,14 @@ export interface InitOptions {
      * there: they show on the same paths here, with pins in their own colour.
      */
     linkedOrigins?: string[];
+    /**
+     * Reads an export file (JSON, or the ZIP with screenshots) for the Notes panel's Import: a
+     * tester's notes from staging show here as pins on the same pages, ready to send on.
+     */
+    importNotes?: (file: File) => Promise<{
+        notes: Annotation[];
+        origins: string[];
+    }>;
     /** Team-wide defaults; a developer's saved settings override them. */
     defaults?: Partial<Settings>;
     /** Settings fixed to `defaults`: left out of the settings panel, and saved values ignored. */
@@ -420,6 +428,8 @@ export declare class Toolbar implements ToolbarController {
     private readonly cleanups;
     /** Origins whose notes in the store show here too (see InitOptions.linkedOrigins). */
     private readonly linked;
+    /** Import is reading a file. */
+    private importing;
     constructor(options: InitOptions);
     get annotations(): readonly Annotation[];
     private get maxShots();
@@ -649,6 +659,8 @@ export declare class Toolbar implements ToolbarController {
      * (an overflow: auto panel, a modal). Its clipping boxes are found once and kept.
      */
     private inView;
+    /** Imported notes' sites count as linked: their notes show on the same paths here. True when one was added. */
+    private linkImported;
     /** Whether one of the user's notes was made on this page, here or on a linked site. */
     private here;
     /** A note made on a linked site (staging's, shown on localhost). */
@@ -707,6 +719,9 @@ export declare class Toolbar implements ToolbarController {
     private renderPanel;
     private panelHead;
     private renderList;
+    /** A tester's export file: JSON, or the ZIP with screenshots. */
+    private importButton;
+    private runImport;
     private runDownload;
     private renderSettings;
 }

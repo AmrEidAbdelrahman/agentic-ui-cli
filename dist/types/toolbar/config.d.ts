@@ -43,8 +43,20 @@ export interface AgenticUIConfig {
         network?: boolean;
         /** Source files and line numbers in notes. Default true. */
         sourceInfo?: boolean;
+        /**
+         * The tester's setup on every note: browser and OS, screen and window size, language and
+         * time zone, dark mode and accessibility settings, connection, how far down the page they
+         * were, and the site's pages they visited before (paths only). Default true.
+         */
+        deviceInfo?: boolean;
         /** How notes leave the browser. true: all formats. Default all. */
         export?: boolean | ExportFormat[];
+        /**
+         * Import in the Notes panel: opens a tester's JSON export (or its ZIP with screenshots), so
+         * their notes from staging show as pins on your own copy of the app, ready to copy for your
+         * coding agent. Default: on in development only.
+         */
+        import?: boolean;
         /** Improve: drafts the ticket fields with a model. */
         improve?: boolean;
         /** Claude Code and other coding agents, through the local bridge. Default: on in development only. */
@@ -99,7 +111,9 @@ export interface ResolvedFeatures {
     console: boolean;
     network: boolean;
     sourceInfo: boolean;
+    deviceInfo: boolean;
     export: ExportFormat[];
+    import: boolean;
     improve: boolean;
     agent: boolean;
 }
@@ -150,7 +164,7 @@ export interface Resolution {
     /** Things that work, but not as the config asks. */
     warnings: string[];
 }
-export declare const FEATURES: readonly ['textComments', 'areaNotes', 'screenshots', 'replay', 'flow', 'console', 'network', 'sourceInfo', 'export', 'improve', 'agent'];
+export declare const FEATURES: readonly ['textComments', 'areaNotes', 'screenshots', 'replay', 'flow', 'console', 'network', 'sourceInfo', 'deviceInfo', 'export', 'import', 'improve', 'agent'];
 export declare const EXPORT_FORMATS: ExportFormat[];
 export declare const UI_SETTINGS: UiSetting[];
 /**

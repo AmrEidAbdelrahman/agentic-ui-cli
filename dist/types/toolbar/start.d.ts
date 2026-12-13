@@ -1,4 +1,5 @@
 import { type ResolvedConfig } from './config.js';
+import { type Journey } from './journey.js';
 import { type PageProblem, type ProblemLog } from './problems.js';
 import type { InitOptions, ToolbarController } from './toolbar.js';
 export interface Started {
@@ -19,6 +20,7 @@ export declare function start(input: ResolvedConfig | string | false | null | un
 /** The `init` options for a config. Exported for tests and for hosts that mount it themselves. */
 export declare function toolbarOptions(config: ResolvedConfig, extras?: InitOptions, runtime?: {
     problems?: ProblemLog | null;
+    journey?: Journey | null;
     toolbar?: () => ToolbarController | null;
 }): InitOptions;
 /** For a new note: the last errors and failed requests of the last 5 minutes, newest last. */

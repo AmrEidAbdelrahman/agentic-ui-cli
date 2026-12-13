@@ -3,7 +3,7 @@
 
 
 
-var _chunkJEET33HKcjs = require('./chunk-JEET33HK.cjs');
+var _chunkJOMHNB43cjs = require('./chunk-JOMHNB43.cjs');
 
 
 
@@ -54,11 +54,11 @@ function agenticUI(options = {}) {
       const { loadEnv } = await Promise.resolve().then(() => _interopRequireWildcard(require("vite")));
       const vars = { ...loadEnv(env.mode, envDir, ""), ...process.env };
       const config = await _asyncNullishCoalesce(options.config, async () => ( await loadConfigFile(root)));
-      resolved = _chunkJEET33HKcjs.resolveForBuild.call(void 0, { ...options, config }, vars, env.mode);
-      return { define: { [_chunkJEET33HKcjs.DEFINE_NAME]: JSON.stringify(_chunkJEET33HKcjs.defineValue.call(void 0, resolved)) } };
+      resolved = _chunkJOMHNB43cjs.resolveForBuild.call(void 0, { ...options, config }, vars, env.mode);
+      return { define: { [_chunkJOMHNB43cjs.DEFINE_NAME]: JSON.stringify(_chunkJOMHNB43cjs.defineValue.call(void 0, resolved)) } };
     },
     configResolved(config) {
-      const s = resolved ? _chunkJEET33HKcjs.sourceOptions.call(void 0, options, resolved) : null;
+      const s = resolved ? _chunkJOMHNB43cjs.sourceOptions.call(void 0, options, resolved) : null;
       source = s && (s.dev === true || command === "build") ? { ...s, root: _nullishCoalesce(s.root, () => ( config.root)) } : null;
     },
     transform(code, id) {

@@ -62,7 +62,7 @@ function parseShortcut(s) {
 }
 
 // packages/toolbar/src/config.ts
-var FEATURES = ["textComments", "areaNotes", "screenshots", "replay", "flow", "console", "network", "sourceInfo", "export", "improve", "agent"];
+var FEATURES = ["textComments", "areaNotes", "screenshots", "replay", "flow", "console", "network", "sourceInfo", "deviceInfo", "export", "import", "improve", "agent"];
 var EXPORT_FORMATS = ["copy", "pdf", "csv", "html", "md", "json"];
 var UI_SETTINGS = ["theme", "position", "shortcut", "color"];
 var ACCESS_MODES = ["open", "url-flag", "passcode"];
@@ -226,7 +226,9 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     console: true,
     network: true,
     sourceInfo: true,
+    deviceInfo: true,
     export: [...EXPORT_FORMATS],
+    import: environment === "development",
     improve: false,
     agent: environment === "development"
   };
@@ -246,7 +248,7 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     out[name] = v;
     if (v) asked.add(name);
   };
-  for (const n of ["textComments", "areaNotes", "console", "network", "sourceInfo", "improve", "agent"]) flag(n);
+  for (const n of ["textComments", "areaNotes", "console", "network", "sourceInfo", "deviceInfo", "import", "improve", "agent"]) flag(n);
   const num = (v, at, min, max) => {
     if (v === void 0) return void 0;
     if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {

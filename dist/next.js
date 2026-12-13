@@ -2,13 +2,13 @@ import {
   loaderOptions,
   loaderPath,
   webpackRule
-} from "./chunk-IEZPG5RO.js";
+} from "./chunk-UHDGKRMU.js";
 import {
   DEFINE_NAME,
   defineValue,
   resolveForBuild,
   sourceOptions
-} from "./chunk-AQABKNMK.js";
+} from "./chunk-CRRBXPSQ.js";
 import "./chunk-J4SNMDNE.js";
 
 // packages/build-plugin/src/next.ts

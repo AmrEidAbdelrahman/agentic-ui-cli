@@ -21,10 +21,11 @@ import {
   relocate,
   sanitizeUrl,
   screenshotsOf,
+  setupDetails,
   severityLabel,
   textTarget,
   toMarkdown
-} from "./chunk-CUF6J4OV.js";
+} from "./chunk-2RTHBEFV.js";
 
 // packages/toolbar/src/dom.ts
 var PROPERTIES = /* @__PURE__ */ new Set(["value", "checked", "disabled", "selected", "textContent"]);
@@ -766,6 +767,8 @@ button.link { border: 0; padding: 0; margin-left: 4px; background: none; font: i
 .note { padding: 0 16px 6px; color: var(--muted); font-size: 12px; }
 .downloads { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 8px 8px 16px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12px; }
 .downloads > span { margin-right: 4px; }
+.import-empty { display: flex; align-items: center; gap: 4px; margin-top: 8px; color: var(--faint); font-size: 12px; }
+.meta .imported { color: var(--faint); }
 .downloads .spinner { margin-right: 4px; }
 .panel-foot { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 8px 16px; border-top: 1px solid var(--line); background: var(--surface); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); color: var(--faint); font-size: 12px; }
 
@@ -1248,6 +1251,13 @@ function pagePath(a) {
 function onThisPage(a, linked = /* @__PURE__ */ new Set()) {
   return onPage(a, location.href, { anyOrigin: linked.has(noteOrigin(a)) });
 }
+function hostOf(a) {
+  try {
+    return new URL(a.page.url).host;
+  } catch {
+    return "another site";
+  }
+}
 function noteOrigin(a) {
   try {
     return new URL(a.page.url).origin;
@@ -1521,6 +1531,8 @@ var Toolbar = class {
   cleanups = [];
   /** Origins whose notes in the store show here too (see InitOptions.linkedOrigins). */
   linked;
+  /** Import is reading a file. */
+  importing = false;
   constructor(options) {
     var _a, _b;
     this.options = options;
@@ -1530,6 +1542,10 @@ var Toolbar = class {
     this.storage = options.storage ?? localStorageBackend;
     this.store = new AnnotationStore(`${prefix}:annotations`, this.storage);
     this.linked = new Set(options.linkedOrigins ?? []);
+    this.linkImported();
+    void this.store.ready.then(() => {
+      if (this.linkImported()) this.render();
+    });
     this.settingsKey = options.settingsKey ?? `${prefix}:settings`;
     const settings = readSettings(this.settingsKey, options.defaults ?? {}, this.storage);
     if (settings instanceof Promise) {
@@ -1622,7 +1638,10 @@ var Toolbar = class {
       clearInterval(interval);
       clearInterval(availability);
     });
-    this.cleanups.push(this.store.subscribe(() => this.render()), () => this.store.dispose(), () => {
+    this.cleanups.push(this.store.subscribe(() => {
+      this.linkImported();
+      this.render();
+    }), () => this.store.dispose(), () => {
       clearInterval(this.flowTimer);
       clearTimeout(this.bumpTimer);
     });
@@ -4248,6 +4267,20 @@ var Toolbar = class {
     }
     return true;
   }
+  /** Imported notes' sites count as linked: their notes show on the same paths here. True when one was added. */
+  linkImported() {
+    var _a;
+    let added = false;
+    for (const a of this.store.all()) {
+      if (!((_a = a.extensions) == null ? void 0 : _a.imported)) continue;
+      const o = noteOrigin(a);
+      if (o && o !== location.origin && !this.linked.has(o)) {
+        this.linked.add(o);
+        added = true;
+      }
+    }
+    return added;
+  }
   /** Whether one of the user's notes was made on this page, here or on a linked site. */
   here(a) {
     return onThisPage(a, this.linked);
@@ -4941,34 +4974,39 @@ ${t.annotation.comment}`,
         { class: "empty" },
         h("span", { class: "glyph" }, icon("notes", 20)),
         h("strong", {}, "No notes yet"),
-        h("span", {}, `Press ${formatShortcut(this.settings.shortcut)} and click any element to leave a note.`)
+        h("span", {}, `Press ${formatShortcut(this.settings.shortcut)} and click any element to leave a note.`),
+        this.options.importNotes ? h("div", { class: "import-empty" }, "Or import a tester's notes: ", this.importButton()) : null
       ));
       return;
     }
-    const row = (a, i, el) => h(
-      "div",
-      { class: `row${el || !this.here(a) ? "" : " detached"}`, "data-id": a.id },
-      h("span", { class: `num s-${a.status}` }, i + 1),
-      h(
-        "button",
-        {
-          class: "body",
-          onclick: () => {
-            if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
-            this.openPopover({ target: a.target, anchor: el, editing: a.id });
-          }
-        },
-        h("div", { class: "comment" }, a.comment),
+    const row = (a, i, el) => {
+      var _a;
+      return h(
+        "div",
+        { class: `row${el || !this.here(a) ? "" : " detached"}`, "data-id": a.id },
+        h("span", { class: `num s-${a.status}` }, i + 1),
         h(
-          "div",
-          { class: "meta" },
-          h("i", { class: `dot s-${a.status}` }),
-          h("span", {}, `${a.status === "acknowledged" ? workingLabel(agentWho(this.handlers, a)) : STATUS_LABEL[a.status]} \xB7 ${describeTarget(a.target).title}`),
-          el ? null : this.here(a) ? h("span", { class: "warn" }, "\xB7 detached") : h("span", {}, `\xB7 ${pagePath(a)}`)
-        )
-      ),
-      h("button", { class: "btn icon sm del", "aria-label": `Delete note ${i + 1}`, onclick: () => this.deleteNote(a, el) }, icon("trash", 14))
-    );
+          "button",
+          {
+            class: "body",
+            onclick: () => {
+              if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+              this.openPopover({ target: a.target, anchor: el, editing: a.id });
+            }
+          },
+          h("div", { class: "comment" }, a.comment),
+          h(
+            "div",
+            { class: "meta" },
+            h("i", { class: `dot s-${a.status}` }),
+            h("span", {}, `${a.status === "acknowledged" ? workingLabel(agentWho(this.handlers, a)) : STATUS_LABEL[a.status]} \xB7 ${describeTarget(a.target).title}`),
+            el ? null : this.here(a) ? h("span", { class: "warn" }, "\xB7 detached") : h("span", {}, `\xB7 ${pagePath(a)}`),
+            ((_a = a.extensions) == null ? void 0 : _a.imported) ? h("span", { class: "imported", title: `Imported from ${a.extensions.imported.file ?? "a file"}` }, `\xB7 from ${hostOf(a)}`) : null
+          )
+        ),
+        h("button", { class: "btn icon sm del", "aria-label": `Delete note ${i + 1}`, onclick: () => this.deleteNote(a, el) }, icon("trash", 14))
+      );
+    };
     const attached = [];
     const detached = [];
     const elsewhere = [];
@@ -4998,6 +5036,9 @@ ${t.annotation.comment}`,
       h("span", {}, drafts > 0 ? `${drafts} draft${drafts === 1 ? "" : "s"} ready to send` : "All notes sent"),
       h("button", { class: "btn sm ghost", disabled: done2.length === 0, onclick: () => this.store.remove(done2.map((a) => a.id)) }, `Clear done (${done2.length})`)
     ));
+    if (this.options.importNotes) {
+      panel.insertBefore(h("div", { class: "downloads" }, h("span", {}, "Import"), this.importButton()), panel.querySelector(".panel-foot"));
+    }
     const downloads = this.options.downloads ?? [];
     if (downloads.length) {
       panel.insertBefore(h(
@@ -5012,6 +5053,56 @@ ${t.annotation.comment}`,
           onclick: () => void this.runDownload(d)
         }, this.downloading === d.id ? h("span", { class: "spinner" }) : null, d.label))
       ), panel.querySelector(".panel-foot"));
+    }
+  }
+  /** A tester's export file: JSON, or the ZIP with screenshots. */
+  importButton() {
+    const input = h("input", {
+      type: "file",
+      accept: ".json,.zip,application/json,application/zip",
+      hidden: true,
+      onchange: () => {
+        var _a;
+        const f = (_a = input.files) == null ? void 0 : _a[0];
+        input.value = "";
+        if (f) void this.runImport(f);
+      }
+    });
+    return h("span", {}, input, h("button", {
+      class: "btn sm ghost",
+      "data-action": "import",
+      disabled: this.importing,
+      "aria-label": this.importing ? "Importing\u2026" : "Import notes from an export file",
+      onclick: () => input.click()
+    }, this.importing ? h("span", { class: "spinner" }) : null, "From a file\u2026"));
+  }
+  async runImport(file) {
+    const read3 = this.options.importNotes;
+    if (!read3 || this.importing) return;
+    this.importing = true;
+    this.render();
+    try {
+      const { notes } = await read3(file);
+      const have = new Set(this.store.all().map((a) => a.id));
+      const fresh = notes.filter((a) => !have.has(a.id)).map(({ sentTo: _sent, ...a }) => {
+        var _a;
+        return {
+          ...a,
+          status: "draft",
+          extensions: { ...a.extensions, imported: { ...(_a = a.extensions) == null ? void 0 : _a.imported, status: a.status } }
+        };
+      });
+      for (const a of fresh) this.store.add(a);
+      this.linkImported();
+      const here = fresh.filter((a) => this.here(a)).length;
+      const sites = [...new Set(fresh.map(hostOf))];
+      const already = notes.length - fresh.length;
+      this.toast(fresh.length === 0 ? `All ${notes.length} note${notes.length === 1 ? " is" : "s are"} already here.` : `Imported ${fresh.length} note${fresh.length === 1 ? "" : "s"}${sites.length === 1 ? ` from ${sites[0]}` : ""}: ${here} on this page.${already ? ` ${already} ${already === 1 ? "was" : "were"} already here.` : ""}`);
+    } catch (e) {
+      this.toast(`Couldn't import ${file.name}: ${e instanceof Error ? e.message : String(e)}`, true);
+    } finally {
+      this.importing = false;
+      this.render();
     }
   }
   async runDownload(d) {
@@ -5259,7 +5350,7 @@ function pageFlow(o) {
     void flush();
   };
   async function startReplay(r) {
-    const { recordPage } = await import("./record-ZHGRRSNU.js");
+    const { recordPage } = await import("./record-4BCRL2A2.js");
     if (run !== r) return false;
     stopRecording = recordPage((e) => {
       buffer.push(e);
@@ -5419,8 +5510,66 @@ Replay: ${file}, downloaded with this note. Open it in a browser to watch the fl
   return host;
 }
 
+// packages/toolbar/src/journey.ts
+var STORE_KEY2 = "agentic-ui:journey";
+var KEEP2 = 20;
+var LOG2 = "__agenticUIJourney";
+function load2() {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(STORE_KEY2) ?? "[]");
+    return Array.isArray(v) ? v.filter((p) => typeof p === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function watchJourney() {
+  const g = globalThis;
+  const running = g[LOG2];
+  if (running) return running;
+  const paths = load2();
+  const visit = () => {
+    const here = location.pathname;
+    if (paths.at(-1) === here) return;
+    paths.push(here);
+    if (paths.length > KEEP2) paths.shift();
+    try {
+      sessionStorage.setItem(STORE_KEY2, JSON.stringify(paths));
+    } catch {
+    }
+  };
+  visit();
+  const originals = { pushState: history.pushState, replaceState: history.replaceState };
+  for (const name of ["pushState", "replaceState"]) {
+    const fn = originals[name];
+    history[name] = function(...args) {
+      const r = fn.apply(this, args);
+      try {
+        visit();
+      } catch {
+      }
+      return r;
+    };
+  }
+  addEventListener("popstate", visit);
+  const journey = {
+    before(max = 6) {
+      const list2 = paths.slice();
+      while (list2.at(-1) === location.pathname) list2.pop();
+      return list2.slice(-max);
+    },
+    dispose() {
+      history.pushState = originals.pushState;
+      history.replaceState = originals.replaceState;
+      removeEventListener("popstate", visit);
+      if (g[LOG2] === journey) delete g[LOG2];
+    }
+  };
+  g[LOG2] = journey;
+  return journey;
+}
+
 // packages/toolbar/src/config.ts
-var FEATURES = ["textComments", "areaNotes", "screenshots", "replay", "flow", "console", "network", "sourceInfo", "export", "improve", "agent"];
+var FEATURES = ["textComments", "areaNotes", "screenshots", "replay", "flow", "console", "network", "sourceInfo", "deviceInfo", "export", "import", "improve", "agent"];
 var EXPORT_FORMATS = ["copy", "pdf", "csv", "html", "md", "json"];
 var UI_SETTINGS = ["theme", "position", "shortcut", "color"];
 var ACCESS_MODES = ["open", "url-flag", "passcode"];
@@ -5584,7 +5733,9 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     console: true,
     network: true,
     sourceInfo: true,
+    deviceInfo: true,
     export: [...EXPORT_FORMATS],
+    import: environment === "development",
     improve: false,
     agent: environment === "development"
   };
@@ -5604,7 +5755,7 @@ function resolveFeatures(f, env, environment, errors, warnings) {
     out[name] = v;
     if (v) asked.add(name);
   };
-  for (const n of ["textComments", "areaNotes", "console", "network", "sourceInfo", "improve", "agent"]) flag(n);
+  for (const n of ["textComments", "areaNotes", "console", "network", "sourceInfo", "deviceInfo", "import", "improve", "agent"]) flag(n);
   const num = (v, at, min, max) => {
     if (v === void 0) return void 0;
     if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {
@@ -5788,11 +5939,17 @@ function start(input, extras = {}) {
       stopped = true;
       toolbar == null ? void 0 : toolbar.destroy();
       toolbar = null;
-      problems == null ? void 0 : problems.dispose();
-      problems = null;
+      letGo();
     }
   };
   let problems = null;
+  let journey = null;
+  const letGo = () => {
+    problems == null ? void 0 : problems.dispose();
+    problems = null;
+    journey == null ? void 0 : journey.dispose();
+    journey = null;
+  };
   let config = null;
   try {
     config = typeof input === "string" ? JSON.parse(input) : input || null;
@@ -5802,12 +5959,10 @@ function start(input, extras = {}) {
   if (!config || !config.enabled || typeof document === "undefined") return handle;
   const c = config;
   if (c.features.console || c.features.network) problems = watchProblems({ console: c.features.console, network: c.features.network });
+  if (c.features.deviceInfo) journey = watchJourney();
   void allowed(c.access).then((ok) => {
-    if (ok && !stopped) toolbar = init(toolbarOptions(c, extras, { problems, toolbar: () => toolbar }));
-    else {
-      problems == null ? void 0 : problems.dispose();
-      problems = null;
-    }
+    if (ok && !stopped) toolbar = init(toolbarOptions(c, extras, { problems, journey, toolbar: () => toolbar }));
+    else letGo();
   });
   return handle;
 }
@@ -5827,7 +5982,9 @@ function toolbarOptions(config, extras = {}, runtime = {}) {
   const shots = f.screenshots;
   const mask = config.privacy.mask.join(", ");
   let warned = false;
-  const steps = build || shots || enrich || log;
+  const device = f.deviceInfo;
+  const journey = runtime.journey ?? null;
+  const steps = build || shots || enrich || log || device;
   const withBuild = async (a) => build ? { ...a, build: { ...build, ...a.build } } : a;
   const toolbarRef = runtime.toolbar;
   return {
@@ -5845,11 +6002,16 @@ function toolbarOptions(config, extras = {}, runtime = {}) {
       id: format,
       label: DOWNLOAD_LABELS[format],
       async run(notes) {
-        const x = await import("./src-FP2VVWQB.js");
+        const x = await import("./src-PHVZMNIX.js");
         x.download(await x.buildExport(format, x.siteOf(notes, location.origin, config.badge ?? config.environment)));
       }
     })) } : {},
     ...shots ? { maxScreenshots: shots.max } : {},
+    // The reader loads on the first import.
+    ...f.import && !extras.importNotes ? { importNotes: async (file) => {
+      const { readExport } = await import("./src-PHVZMNIX.js");
+      return readExport(new Uint8Array(await file.arrayBuffer()), file.name);
+    } } : {},
     ...log && !extras.problems ? { problems: { list: () => log.list(), subscribe: (fn) => log.subscribe(fn), prepare: withBuild } } : {},
     ...f.flow && toolbarRef && !extras.flow ? { flow: pageFlow({
       problems: log,
@@ -5862,6 +6024,10 @@ function toolbarOptions(config, extras = {}, runtime = {}) {
     ...steps ? {
       enrich: async (a, ctx) => {
         let next = await withBuild(a);
+        if (device) {
+          const before = (journey == null ? void 0 : journey.before()) ?? [];
+          next = { ...next, details: { ...next.details, ...await setupDetails(), ...before.length ? { journey: before } : {} } };
+        }
         if (log) next = { ...next, details: { ...next.details, ...recentProblems(log.list(), f.console, f.network) } };
         if (shots) {
           try {
@@ -5979,5 +6145,6 @@ export {
   start,
   toolbarOptions,
   unfileWords,
+  watchJourney,
   watchProblems
 };

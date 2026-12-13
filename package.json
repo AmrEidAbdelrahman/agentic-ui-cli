@@ -1,6 +1,6 @@
 {
   "name": "@agentic-ui/toolbar",
-  "version": "0.4.1",
+  "version": "0.6.0",
   "license": "MIT",
   "description": "The Agentic UI toolbar for your own builds: notes on a running app, with screenshots and downloads, set up per environment by agentic-ui.config. With its build plugin and `agentic-ui init`.",
   "type": "module",
@@ -41,6 +41,10 @@
       "types": "./dist/clipboard.d.ts",
       "import": "./dist/clipboard.js"
     },
+    "./claude": {
+      "types": "./dist/claude.d.ts",
+      "import": "./dist/claude.js"
+    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js",
@@ -58,7 +62,8 @@
     }
   },
   "bin": {
-    "agentic-ui": "./dist/bin.js"
+    "agentic-ui": "./dist/bin.js",
+    "agentic-ui-bridge": "./dist/bridge.js"
   },
   "files": [
     "dist"

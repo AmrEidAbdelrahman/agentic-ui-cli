@@ -8,6 +8,7 @@ export { sanitizeUrl, sanitizeHref, isIgnored, isPasswordRelated, DEFAULT_IGNORE
 export { relocate } from './relocate.js';
 export { findText } from './textrange.js';
 export { detailLines } from './details.js';
+export { browserInfo, osName, displayInfo, localeInfo, preferencesInfo, networkInfo, scrollInfo, setupDetails } from './setup.js';
 export { buildSelector, cssEscape } from './selector.js';
 export { validateConfig, splitSecrets, applyResult, isUnsent, filedLinks, filedUnlinked, filedToDelete, type ConfigValidation } from './config.js';
 export { WindowChannel, serveAdapters, remoteAdapters, PROBE_ATTRIBUTE, type Side } from './remote.js';

@@ -1,7 +1,8 @@
 import {
   detailLines,
-  filedLinks
-} from "./chunk-CUF6J4OV.js";
+  filedLinks,
+  notesFromJson
+} from "./chunk-2RTHBEFV.js";
 
 // packages/export/src/zip.ts
 var CRC_TABLE = (() => {
@@ -99,8 +100,8 @@ function describeTarget(a) {
   const more = a.target.kind === "area" && a.target.elements.length > 1 ? ` and ${a.target.elements.length - 1} more` : "";
   return `${what}${text}${more}`;
 }
-function decodeDataUrl(dataUrl) {
-  const m = /^data:image\/(png|jpeg|webp);base64,(.*)$/.exec(dataUrl);
+function decodeDataUrl(dataUrl2) {
+  const m = /^data:image\/(png|jpeg|webp);base64,(.*)$/.exec(dataUrl2);
   if (!m) return null;
   const bin = atob(m[2]);
   const bytes = new Uint8Array(bin.length);
@@ -466,6 +467,99 @@ async function renderPdf(list, when, onPage) {
   return buildPdf(pages);
 }
 
+// packages/export/src/read.ts
+var MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
+async function unzip(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let end = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65535); i--) {
+    if (v.getUint32(i, true) === 101010256) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) throw new Error("This isn't a ZIP file.");
+  const count = v.getUint16(end + 10, true);
+  let at = v.getUint32(end + 16, true);
+  const out = /* @__PURE__ */ new Map();
+  const dec = new TextDecoder();
+  for (let n = 0; n < count; n++) {
+    if (v.getUint32(at, true) !== 33639248) throw new Error("The ZIP file is damaged.");
+    const method = v.getUint16(at + 10, true);
+    const size = v.getUint32(at + 20, true);
+    const nameLen = v.getUint16(at + 28, true);
+    const extraLen = v.getUint16(at + 30, true);
+    const commentLen = v.getUint16(at + 32, true);
+    const local = v.getUint32(at + 42, true);
+    const name = dec.decode(bytes.subarray(at + 46, at + 46 + nameLen));
+    at += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith("/")) continue;
+    const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    const raw = bytes.subarray(start, start + size);
+    if (method === 0) out.set(name, raw);
+    else if (method === 8 && typeof DecompressionStream === "function") {
+      const stream = new Blob([new Uint8Array(raw)]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+      out.set(name, new Uint8Array(await new Response(stream).arrayBuffer()));
+    }
+  }
+  return out;
+}
+function dataUrl(bytes, type) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return `data:${type};base64,${btoa(bin)}`;
+}
+var isZip = (b) => b.length > 4 && b[0] === 80 && b[1] === 75 && b[2] === 3 && b[3] === 4;
+async function readExport(data, name = "notes.json", now = /* @__PURE__ */ new Date()) {
+  var _a, _b, _c;
+  let text;
+  let files = /* @__PURE__ */ new Map();
+  if (typeof data !== "string" && isZip(data)) {
+    files = await unzip(data);
+    const json = [...files.keys()].find((k) => k.toLowerCase().endsWith(".json"));
+    if (!json) throw new Error("The ZIP file has no notes in it: export the notes as JSON.");
+    text = new TextDecoder().decode(files.get(json));
+  } else {
+    text = typeof data === "string" ? data : new TextDecoder().decode(data);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error("The file isn't JSON: export the notes as JSON (or the ZIP that comes with screenshots).");
+  }
+  const at = now.toISOString();
+  const imported = (env) => ({ file: name, at, ...env ? { env } : {} });
+  const notes = [];
+  let exportedAt;
+  const p = parsed;
+  if (p && typeof p === "object" && p.format === "agentic-ui-export" && Array.isArray(p.sites)) {
+    if (typeof p.exportedAt === "string") exportedAt = p.exportedAt;
+    for (const s of p.sites) {
+      const env = typeof (s == null ? void 0 : s.env) === "string" ? s.env : void 0;
+      for (const raw of notesFromJson(JSON.stringify((s == null ? void 0 : s.notes) ?? []))) {
+        const shot = raw.screenshot;
+        const { screenshot: _drop, ...rest } = raw;
+        const bytes = (shot == null ? void 0 : shot.file) ? files.get(shot.file) : void 0;
+        const type = MIME[((_b = (_a = shot == null ? void 0 : shot.file) == null ? void 0 : _a.split(".").pop()) == null ? void 0 : _b.toLowerCase()) ?? ""];
+        const screenshot = (shot == null ? void 0 : shot.dataUrl) && shot.rect ? { dataUrl: shot.dataUrl, rect: shot.rect } : bytes && type && (shot == null ? void 0 : shot.rect) ? { dataUrl: dataUrl(bytes, type), rect: shot.rect } : void 0;
+        notes.push({ ...rest, ...screenshot ? { screenshot } : {}, extensions: { ...rest.extensions, imported: imported(env) } });
+      }
+    }
+  } else {
+    for (const a of notesFromJson(text)) notes.push({ ...a, extensions: { ...a.extensions, imported: imported((_c = a.build) == null ? void 0 : _c.env) } });
+  }
+  if (!notes.length) throw new Error("There are no notes in this file.");
+  const origins = [...new Set(notes.map((a) => {
+    try {
+      return new URL(a.page.url).origin;
+    } catch {
+      return "";
+    }
+  }).filter(Boolean))];
+  return { notes, origins, ...exportedAt ? { exportedAt } : {} };
+}
+
 // packages/export/src/index.ts
 var FORMAT_LABELS = {
   pdf: "PDF",
@@ -508,6 +602,7 @@ export {
   describeTarget,
   download,
   fileName,
+  readExport,
   renderPdf,
   rows,
   siteOf,
@@ -515,5 +610,6 @@ export {
   toHtml,
   toJson,
   toMarkdown,
+  unzip,
   zip
 };

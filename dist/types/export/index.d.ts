@@ -4,6 +4,7 @@ import { type PdfProgress } from './pdf.js';
 export { buildTextExport, csvCell, decodeDataUrl, describeTarget, fileName, rows, toCsv, toHtml, toJson, toMarkdown, type ExportFile, type ExportFormat, type ExportSite, type Row, type RowOptions, } from './formats.js';
 export { buildPdf, renderPdf, PAGE, type PdfPage, type PdfProgress } from './pdf.js';
 export { concat, crc32, zip, type ZipEntry } from './zip.js';
+export { readExport, unzip, type ImportedNotes, type ImportedFrom } from './read.js';
 /** What each format is called on a button, in the order they're offered. */
 export declare const FORMAT_LABELS: Record<ExportFormat, string>;
 /** Any format as one file. Markdown, JSON and the spreadsheet come as a .zip when notes have screenshots. */

@@ -7,7 +7,7 @@ One install has everything: the toolbar, its build plugin for Vite, Next.js and 
 ## 1. Install
 
 ```sh
-npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.4.1"
+npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.6.0"
 ```
 
 Pin the tag so `npm ci` stays reproducible. pnpm and yarn take the same spec. For a private repository, the machine (and CI) needs git access to it.
@@ -44,6 +44,8 @@ Open the staging site with `?feedback=on`. Press **Alt+Shift+A**, click an eleme
 
 A plain production build has none of it: search its output for `agentic-ui-toolbar` and you'll find nothing.
 
+Every note carries the tester's setup, so nobody has to ask "which browser?": browser and OS, screen and window size, language and time zone, dark mode and accessibility settings, connection, how far down the page they were, and the site's pages they visited before (paths only). `features: { deviceInfo: false }` leaves it out.
+
 ## Flows and the page's problems
 
 **Problems.** The toolbar catches the page's errors (including `console.error` and unhandled promise rejections), console warnings, and requests that failed or answered 400 and up. They're counted on the bar as they happen. Click a counter for the list, tick the ones that matter and click **Make notes**: each becomes a note with the message, file and line, page and time. Every note also lists the errors and failed requests of the last few minutes. Only the message, file and line, and a request's method, address (without its query string) and status are kept: never bodies or headers.
@@ -53,6 +55,31 @@ A plain production build has none of it: search its output for `agentic-ui-toolb
 The replay records the page itself (its DOM, with rrweb), not the screen: no sharing prompt, nothing outside the page. Typed values are masked, and `privacy.mask` elements show as grey boxes. A flow carries on across page loads in the same tab, for up to 30 minutes. The recorder loads when Flow starts and the player when a flow is saved, so pages where nobody records don't carry them.
 
 `features: { flow: { replay: false } }` keeps flows to steps and problems; `flow: false`, `console: false` and `network: false` turn the parts off.
+
+## A tester's notes on your own copy
+
+A tester downloads their notes as **JSON** (a `.zip` when they have screenshots) and sends you the file. In your development build, open **Notes** and click **Import › From a file…**: their notes show as pins on the same pages of your local app, in the linked-site colour, with their screenshots and details. They arrive as drafts. With the Claude Code connection (below), click **Claude Code** on the bar and they go straight to it, with their screenshots. Without it, **Copy** puts them on the clipboard with every detail, ready to paste into Claude Code or another coding agent. Importing the same file again adds nothing twice.
+
+Import is on in development only. `features: { import: true }` offers it in other builds too, and `import: false` turns it off.
+
+## Claude Code, in development
+
+```sh
+npx agentic-ui init --claude
+```
+
+This connects the toolbar in `npm run dev` to Claude Code: notes you make, and testers' notes you import, go to Claude with one click on **Claude Code**, with their elements, source files, screenshots and problems. In Claude Code, ask it to "fix the pending UI notes"; it marks each note done (or asks you on its pin) as it works.
+
+init adds:
+
+| File | What it is |
+|---|---|
+| `.mcp.json` | Registers the `agentic-ui` MCP server (the bridge inside this package) with Claude Code. Start or restart Claude Code in that folder and allow it. |
+| `.agentic-ui/local.json` | The bridge's port and token. It ignores itself in git. |
+| `.env.development.local` | The same port and token for the dev server. Git-ignored. |
+| `.claude/skills/fix-ui-annotations/SKILL.md` | The skill Claude uses for the notes. |
+
+Only development builds can reach Claude: staging and production builds don't read `.env.development.local`, so they carry no port or token, and the toolbar there has no Claude Code button. The bridge listens on 127.0.0.1 only and answers only requests with the token. Running `init` again keeps the connection. Not available for the Angular CLI yet.
 
 ## The config
 

@@ -821,6 +821,90 @@ function findText(root, text) {
   return range;
 }
 
+// packages/core/src/setup.ts
+async function browserInfo() {
+  const data = navigator.userAgentData;
+  if (data == null ? void 0 : data.getHighEntropyValues) {
+    const v = await data.getHighEntropyValues(["platformVersion", "fullVersionList"]);
+    const brands = (v.fullVersionList ?? data.brands ?? []).filter((b) => !/not.?a.?brand/i.test(b.brand));
+    const pick = brands.find((b) => !/^(chromium|google chrome)$/i.test(b.brand)) ?? brands.find((b) => /google chrome/i.test(b.brand)) ?? brands[0];
+    const name2 = (pick == null ? void 0 : pick.brand.replace(/^Google /, "")) ?? "Chromium";
+    return { name: name2, version: (pick == null ? void 0 : pick.version.split(".")[0]) ?? "", os: osName(v.platform ?? "", v.platformVersion ?? "") };
+  }
+  const ua = navigator.userAgent;
+  const m = /(Edg|OPR|Firefox|CriOS|FxiOS|Chrome|Version)\/(\d+)/.exec(ua);
+  const name = { Edg: "Edge", OPR: "Opera", Firefox: "Firefox", FxiOS: "Firefox", CriOS: "Chrome", Chrome: "Chrome", Version: "Safari" }[(m == null ? void 0 : m[1]) ?? "Chrome"] ?? "Browser";
+  const ios = /\b(iPhone|iPad|iPod)\b.*?OS (\d+)/.exec(ua);
+  const os = ios ? `iOS ${ios[2]}` : /Windows/.test(ua) ? "Windows" : /Mac OS X/.test(ua) ? "macOS" : /Android/.test(ua) ? "Android" : /Linux/.test(ua) ? "Linux" : "unknown OS";
+  return { name, version: (m == null ? void 0 : m[2]) ?? "", os };
+}
+function osName(platform, version) {
+  const major = Number(version.split(".")[0]);
+  if (platform === "Windows") return major >= 13 ? "Windows 11" : "Windows 10";
+  if (platform === "macOS") return major ? `macOS ${major}` : "macOS";
+  if (platform === "Chrome OS") return "ChromeOS";
+  return [platform, platform === "Android" && major ? major : ""].filter(Boolean).join(" ") || "unknown OS";
+}
+function displayInfo(zoom) {
+  return {
+    ...zoom ? { zoom } : {},
+    screen: { width: screen.width, height: screen.height },
+    window: { width: innerWidth, height: innerHeight },
+    dpr: Math.round(devicePixelRatio * 100) / 100,
+    touch: matchMedia("(pointer: coarse)").matches,
+    orientation: innerHeight >= innerWidth ? "portrait" : "landscape"
+  };
+}
+function localeInfo() {
+  const min = -(/* @__PURE__ */ new Date()).getTimezoneOffset();
+  const sign = min >= 0 ? "+" : "-";
+  const h = Math.floor(Math.abs(min) / 60), m = Math.abs(min) % 60;
+  return {
+    language: navigator.language,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    utcOffset: `UTC${sign}${h}${m ? `:${String(m).padStart(2, "0")}` : ""}`
+  };
+}
+function preferencesInfo() {
+  const q = (s) => matchMedia(s).matches;
+  return {
+    darkMode: q("(prefers-color-scheme: dark)"),
+    reducedMotion: q("(prefers-reduced-motion: reduce)"),
+    highContrast: q("(prefers-contrast: more)"),
+    forcedColors: q("(forced-colors: active)")
+  };
+}
+function networkInfo() {
+  const c = navigator.connection;
+  return {
+    online: navigator.onLine,
+    ...(c == null ? void 0 : c.effectiveType) ? { type: c.effectiveType } : {},
+    ...(c == null ? void 0 : c.downlink) !== void 0 ? { downlinkMbps: c.downlink } : {},
+    ...(c == null ? void 0 : c.rtt) !== void 0 ? { rttMs: c.rtt } : {},
+    ...(c == null ? void 0 : c.saveData) ? { saveData: true } : {}
+  };
+}
+function scrollInfo() {
+  const height = document.documentElement.scrollHeight;
+  const max = Math.max(1, height - innerHeight);
+  return { y: Math.round(scrollY), height, percent: Math.min(100, Math.round(scrollY / max * 100)) };
+}
+async function setupDetails() {
+  const out = {};
+  const safe = (fn) => {
+    try {
+      return fn();
+    } catch {
+      return void 0;
+    }
+  };
+  const browser = await browserInfo().catch(() => void 0);
+  if (browser) out.browser = browser;
+  const parts = { display: safe(() => displayInfo()), locale: safe(localeInfo), preferences: safe(preferencesInfo), network: safe(networkInfo), scroll: safe(scrollInfo) };
+  for (const [k, v] of Object.entries(parts)) if (v) out[k] = v;
+  return out;
+}
+
 // packages/core/src/issue.ts
 var ISSUE_TITLE_MAX = 255;
 function truncate2(s, n) {
@@ -837,6 +921,14 @@ function issueTitle(a) {
   const what = [(_c = el == null ? void 0 : el.component) == null ? void 0 : _c.name, text].filter(Boolean).join(" ") || (el ? `<${el.tag}>` : a.target.kind);
   const comment = a.comment.replace(/\s+/g, " ").trim();
   return truncate2(`[UI] ${what}: ${truncate2(comment, 120)}`, ISSUE_TITLE_MAX);
+}
+function notesFromJson(text) {
+  try {
+    const v = JSON.parse(text);
+    return (Array.isArray(v) ? v : [v]).filter((a) => !!a && typeof a === "object" && a.schemaVersion === 1 && !!a.target);
+  } catch {
+    return [];
+  }
 }
 var MAX_SCREENSHOTS = 5;
 function screenshotsOf(a) {
@@ -960,6 +1052,8 @@ export {
   toMarkdown,
   relocate,
   findText,
+  setupDetails,
+  notesFromJson,
   MAX_SCREENSHOTS,
   screenshotsOf,
   flowNote,

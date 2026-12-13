@@ -5,8 +5,8 @@ import {
   loaderPath,
   webpackRule,
   webpack_default
-} from "./chunk-IEZPG5RO.js";
-import "./chunk-AQABKNMK.js";
+} from "./chunk-UHDGKRMU.js";
+import "./chunk-CRRBXPSQ.js";
 import "./chunk-J4SNMDNE.js";
 export {
   AgenticSourcePlugin,

@@ -263,7 +263,7 @@ export function start() {
 }
 `;
   }
-  const bridge = !standalone;
+  const bridge = standalone ? o.claude === true : true;
   const env = o.framework === "vite" ? "import.meta.env.VITE_AGENTIC_UI_BRIDGE" : "process.env.NEXT_PUBLIC_AGENTIC_UI_BRIDGE";
   const uiAdapter = o.ui === "react" && bridge ? "react(bridge ? { resolveServerFrames: bridge.resolveServerFrames } : {})" : `${o.ui}()`;
   const lines = [
@@ -274,7 +274,7 @@ export function start() {
     `import { attributes } from '${from("attributes", standalone)}';`,
     `import { ${o.ui} } from '${from(o.ui, standalone)}';`,
     `import { clipboard } from '${from("clipboard", standalone)}';`,
-    ...bridge ? ["import { mcpFromEnv } from '@agentic-ui/handler-mcp';"] : [],
+    ...bridge ? [`import { mcpFromEnv } from '${standalone ? "@agentic-ui/toolbar/claude" : "@agentic-ui/handler-mcp"}';`] : [],
     "",
     "export function start() {",
     ...bridge ? [
@@ -505,11 +505,13 @@ async function runInit(options) {
   const project = detectProject(path3.resolve(options.cwd), { extension });
   const { appDir, root, framework, typescript } = project;
   const packages = extension ? EXTENSION_PACKAGES : standalone ? STANDALONE_PACKAGES : packagesFor(framework, project.ui);
-  const bridge = !standalone && framework !== "angular";
+  const claude = standalone && (options.claude === true || hadClaude(project.entry, project.layout));
+  const bridge = (standalone ? claude : true) && framework !== "angular";
   const changes = [];
   const manual = [];
   const show = (file) => posix(path3.relative(appDir, file)) || ".";
   const record = (file, action, note) => changes.push({ file: show(file), action, ...note ? { note } : {} });
+  if (standalone && options.claude && framework === "angular") manual.push("The Claude Code connection isn't available for the Angular CLI yet: notes leave by download or Copy.");
   const generate = (file, content, note) => {
     if (!existsSync3(file)) {
       mkdirSync2(path3.dirname(file), { recursive: true });
@@ -575,7 +577,7 @@ async function runInit(options) {
     } else wireBuild(project, generate, record, manual, show, standalone);
     if (framework === "vite") {
       const entry = project.entry;
-      generate(path3.join(path3.dirname(entry), `agentic-ui.start.${ts}`), startModule({ framework, ui: project.ui, standalone }));
+      generate(path3.join(path3.dirname(entry), `agentic-ui.start.${ts}`), startModule({ framework, ui: project.ui, standalone, claude }));
       removeOld(path3.join(path3.dirname(entry), `agentic-ui.dev.${ts}`));
       for (const page of project.entries ?? [entry]) {
         let spec = posix(path3.relative(path3.dirname(page), path3.join(path3.dirname(entry), "agentic-ui.start")));
@@ -594,7 +596,7 @@ async function runInit(options) {
     } else if (framework === "next") {
       const layout = project.layout;
       const dir = path3.dirname(layout);
-      generate(path3.join(dir, `agentic-ui.start.${ts}`), startModule({ framework: "next", ui: "react", standalone }));
+      generate(path3.join(dir, `agentic-ui.start.${ts}`), startModule({ framework: "next", ui: "react", standalone, claude }));
       removeOld(path3.join(dir, `agentic-ui.dev.${ts}`));
       generate(path3.join(dir, `agentic-ui-toolbar.${typescript ? "tsx" : "jsx"}`), nextComponent(typescript));
       const code = readFileSync3(layout, "utf8");
@@ -636,7 +638,7 @@ ${line}
     }
     ensureIgnored(envFile, appDir, root, record);
   }
-  const cli = posix(path3.relative(root, path3.join(appDir, "node_modules/@agentic-ui/bridge/dist/cli.js")));
+  const cli = posix(path3.relative(root, path3.join(appDir, standalone ? "node_modules/@agentic-ui/toolbar/dist/bridge.js" : "node_modules/@agentic-ui/bridge/dist/cli.js")));
   registerServer(path3.join(root, ".mcp.json"), { command: "node", args: [cli, "mcp"] }, "Claude Code", record, manual);
   if (options.cursor || existsSync3(path3.join(root, ".cursor"))) {
     const ws = "${workspaceFolder}";
@@ -656,6 +658,13 @@ ${line}
     record(skillFile, "unchanged");
   }
   return { project, changes, manual, installCommand: command, wired, extension };
+}
+function hadClaude(entry, layout) {
+  const dirs = [entry, layout].filter((f) => !!f).map((f) => path3.dirname(f));
+  return dirs.some((d) => ["ts", "js"].some((x) => {
+    const f = path3.join(d, `agentic-ui.start.${x}`);
+    return existsSync3(f) && readFileSync3(f, "utf8").includes("@agentic-ui/toolbar/claude");
+  }));
 }
 var ENV_DEFINE = "__AGENTIC_UI_ENV__";
 function wireAngular(project, record, manual, show) {
@@ -846,10 +855,14 @@ function dockerNodeModulesVolumes(root, appDir) {
 var HELP = `agentic-ui <command>
 
 Commands:
-  init [--wire]   Set up the Agentic UI toolbar in this app (React, Vue or Svelte on Vite,
+  init [--claude] [--wire]
+                  Set up the Agentic UI toolbar in this app (React, Vue or Svelte on Vite,
                   Next.js App Router, Angular CLI): writes agentic-ui.config, adds the
                   build plugin (or angular.json defines), and loads the toolbar in
                   builds whose config has it (staging by default).
+                  --claude: also connect Claude Code in development (npm run dev):
+                  notes, and testers' notes you import, go to it with one click.
+                  Staging and production builds never get the connection.
                   --wire: hook it in even if Docker keeps node_modules in a volume
                   (after installing the package in the container)
 
@@ -870,6 +883,7 @@ Agentic UI toolbar: set up ${/^[AEIOU]/.test(name) ? "an" : "a"} ${name} app in 
     return;
   }
   const config = r.changes.find((c) => /^agentic-ui\.config\./.test(c.file))?.file ?? "agentic-ui.config";
+  const claude = r.changes.some((c) => c.file.endsWith(".mcp.json"));
   console.log(`
 Next:
   1. Build for staging: ${stagingBuild(project)}.
@@ -877,13 +891,22 @@ Next:
      Notes has the download buttons; ?feedback=off hides the toolbar again.
   3. A production build contains none of it. It's also in development (npm run dev).
 
-${config} decides which builds get the toolbar and what it does.
+${claude ? `Claude Code, in development:
+  1. Start Claude Code in this folder (restart it if it's running) and allow the
+     agentic-ui MCP server it asks about:
+     ${project.root}
+  2. npm run dev, leave a note (or import a tester's export from Notes), and click
+     Claude Code on the bar. In Claude Code: "fix the pending UI notes".
+
+` : `Want notes to go straight to Claude Code in development? Run: npx agentic-ui init --claude
+
+`}${config} decides which builds get the toolbar and what it does.
 `);
 }
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd === "init") {
-    report(await runInit({ cwd: process.cwd(), standalone: true, install: false, wire: rest.includes("--wire") }));
+    report(await runInit({ cwd: process.cwd(), standalone: true, install: false, wire: rest.includes("--wire"), claude: rest.includes("--claude") }));
     return;
   }
   console.log(HELP);

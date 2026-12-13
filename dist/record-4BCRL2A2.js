@@ -1,6 +1,6 @@
 import {
   DEFAULT_IGNORE_ATTRIBUTE
-} from "./chunk-CUF6J4OV.js";
+} from "./chunk-2RTHBEFV.js";
 
 // node_modules/.pnpm/@rrweb+record@2.2.0/node_modules/@rrweb/record/dist/record.js
 var __defProp = Object.defineProperty;

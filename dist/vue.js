@@ -1,7 +1,7 @@
 import {
   isLibraryPath,
   toProjectPath
-} from "./chunk-CUF6J4OV.js";
+} from "./chunk-2RTHBEFV.js";
 
 // packages/adapter-vue/src/index.ts
 var INTERNAL = /* @__PURE__ */ new Set([
