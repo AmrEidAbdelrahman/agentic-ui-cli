@@ -97,6 +97,7 @@ function mcp(config, options = {}) {
   }
   const stream = options.events === false ? null : statusStream(options.events ?? (() => `${base}/events?token=${encodeURIComponent(config.token)}`));
   let session = null;
+  let strict = false;
   const handler = {
     name: "mcp",
     label: options.label ?? "Send to Claude Code",
@@ -114,15 +115,18 @@ function mcp(config, options = {}) {
       try {
         let accepted = 0;
         for (const chunk of chunkBySize(batch)) {
-          accepted += (await request("/annotations", { method: "POST", body: { annotations: chunk, ...session ? { session } : {} } }, 15e3)).accepted;
+          accepted += (await request("/annotations", { method: "POST", body: { annotations: chunk, ...session ? { session, ...strict ? { strict: true } : {} } : {} } }, 15e3)).accepted;
         }
         const n = batch.length;
         const already = n - accepted;
         return {
           ok: true,
-          message: `Sent ${n} note${n === 1 ? "" : "s"} to ${session ? "the Claude Code session you picked" : "Claude Code"}${already > 0 ? ` (${already} already there)` : ""}. If Claude doesn't start on ${n === 1 ? "it" : "them"}, ask it to fix the pending annotations.`
+          message: `Sent ${n} note${n === 1 ? "" : "s"} to ${session ? strict ? "your paired Claude Code session" : "the Claude Code session you picked" : "Claude Code"}${already > 0 ? ` (${already} already there)` : ""}. If Claude doesn't start on ${n === 1 ? "it" : "them"}, ask it to fix the pending annotations.`
         };
       } catch (err) {
+        if (/session this page paired with has ended/.test(err.message)) {
+          return { ok: false, message: "The Claude Code session you paired with has ended. Pair again from the session you're using (/agentic-ui:pair)." };
+        }
         return { ok: false, message: err instanceof TypeError ? NOT_RUNNING : `Bridge error: ${err.message}` };
       }
     },
@@ -148,8 +152,9 @@ function mcp(config, options = {}) {
       const feed = await request("/feed", {}, 2e3);
       return { project: feed.project, sessions: feed.sessions };
     },
-    setSession(id) {
+    setSession(id, only = false) {
       session = id;
+      strict = !!id && only;
     },
     async resolveServerFrames(frames) {
       try {
@@ -187,7 +192,7 @@ async function pairBridge(code) {
   if (!res.ok || !data.token) {
     throw new Error(res.status === 401 ? "That code is wrong." : res.status === 410 ? "That code has expired or was used: get a new one." : data.error ?? `The bridge answered HTTP ${res.status}.`);
   }
-  return { port, token: data.token, project: data.project ?? "" };
+  return { port, token: data.token, project: data.project ?? "", ...data.session ? { session: data.session } : {} };
 }
 export {
   MAX_REQUEST_BYTES,

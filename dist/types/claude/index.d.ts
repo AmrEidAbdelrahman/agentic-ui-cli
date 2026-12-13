@@ -56,8 +56,11 @@ export interface McpHandler extends Handler {
         project: string;
         sessions: SessionInfo[];
     }>;
-    /** Notes sent from now on go to this session alone (null: to whichever session takes them first). */
-    setSession(id: string | null): void;
+    /**
+     * Notes sent from now on go to this session alone (null: to whichever session takes them first).
+     * `strict`: never to another session; sending fails while it isn't connected.
+     */
+    setSession(id: string | null, strict?: boolean): void;
 }
 /**
  * Sends annotations to the local bridge, where Claude Code picks them up over
@@ -76,4 +79,5 @@ export declare function mcpFromEnv(value: string | undefined, options?: McpHandl
  */
 export declare function pairBridge(code: string): Promise<BridgeConfig & {
     project: string;
+    session?: SessionInfo;
 }>;

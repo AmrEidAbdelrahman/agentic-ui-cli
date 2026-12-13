@@ -895,11 +895,13 @@ ${claude ? `Claude Code, in development:
   1. Start Claude Code in this folder (restart it if it's running) and allow the
      agentic-ui MCP server it asks about:
      ${project.root}
-  2. npm run dev, leave a note (or import a tester's export from Notes), and click
-     Claude Code on the bar. In Claude Code: "fix the pending UI notes".
+  2. npm run dev. To send notes to one session only, click Pair Claude on the toolbar
+     and enter the code /agentic-ui:pair shows in it.
+  3. Leave a note (or import a tester's), click Send to Claude Code (or Add & send),
+     and in Claude Code: "fix the pending UI notes".
 
-` : `Claude Code in development: click Connect Claude on the toolbar and enter the code
-/agentic-ui:pair shows in a Claude Code session. Or connect it here for good:
+` : `Claude Code in development: click Pair Claude on the toolbar and enter the code
+/agentic-ui:pair shows in your Claude Code session. Or connect the project for good:
 npx agentic-ui init --claude
 
 `}${config} decides which builds get the toolbar and what it does.

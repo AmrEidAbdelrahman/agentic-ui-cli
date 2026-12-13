@@ -564,6 +564,8 @@ export declare class Toolbar implements ToolbarController {
     private missing;
     /** Every new note gets a draft before it's added (the team's "Improve on every note"). */
     private autoImprove;
+    /** New notes can be sent to Claude as they're added: the toolbar has the agent and the pairing is usable. */
+    private sendsNewNotes;
     private save;
     /** Loads the team's rules and the model each time a popover opens, redrawing when they change. */
     private prepareImprove;
@@ -741,6 +743,8 @@ export declare class Toolbar implements ToolbarController {
     private openClaude;
     private closeClaude;
     private renderClaude;
+    /** How to get a code from a Claude Code session, and the box to enter it. */
+    private pairForm;
     private panelHead;
     private renderList;
     /** A tester's download: the PDF, the JSON, or the JSON's ZIP with screenshots. */

@@ -791,11 +791,8 @@ button.link { border: 0; padding: 0; margin-left: 4px; background: none; font: i
 .pair-row { display: flex; gap: 6px; }
 .pair-row .pair-code { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.04em; }
 .pair-error { color: var(--danger); margin: 8px 0 0; }
-.sessions { display: grid; gap: 4px; padding: 0 8px 10px; }
-.session { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border-radius: 8px; cursor: pointer; }
-.session:hover { background: var(--hover); }
-.session.on { background: var(--accent-soft); }
-.session input { margin-top: 2px; accent-color: var(--accent); }
+.claude-help .paired { display: flex; align-items: flex-start; gap: 10px; padding: 10px; margin-bottom: 8px; border-radius: 8px; background: var(--accent-soft); }
+.claude-help .paired .cdot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--resolved); }
 .session-text { display: grid; gap: 1px; font-size: 12.5px; }
 .session-text strong { color: var(--fg); font-weight: 600; }
 .session-text span { color: var(--faint); font-size: 11.5px; }
@@ -2893,7 +2890,15 @@ var Toolbar = class {
     const s = this.improveSettings;
     return !!(s == null ? void 0 : s.model) && !!s.rules.improveEvery && !p.editing && !p.improve && p.report === void 0;
   }
-  async save(comment) {
+  /** New notes can be sent to Claude as they're added: the toolbar has the agent and the pairing is usable. */
+  sendsNewNotes() {
+    const link = this.options.agentLink;
+    const agent = this.siteAgent();
+    if (!link || !agent || agent.name !== "mcp" || this.available.get(agent.name) === false) return false;
+    const st = link.state();
+    return st.reachable !== false && !st.sessionEnded;
+  }
+  async save(comment, opts = {}) {
     var _a, _b, _c, _d, _e;
     const p = this.pending;
     const text = comment.trim();
@@ -2937,6 +2942,10 @@ var Toolbar = class {
     this.textRanges.delete("");
     this.store.add(a);
     (_e = (_d = this.options).afterSave) == null ? void 0 : _e.call(_d, a, fields.values, this);
+    if (opts.send) {
+      const agent = this.siteAgent();
+      if (agent) void this.sendWith(agent, [a.id]);
+    }
   }
   // ---- Improve ----
   /** Loads the team's rules and the model each time a popover opens, redrawing when they change. */
@@ -3389,14 +3398,22 @@ var Toolbar = class {
     });
     const missing = editable ? this.missing(p, existing) : [];
     const submit = editable && !imp ? h("button", {
-      class: "btn sm primary",
+      class: `btn sm ${this.sendsNewNotes() ? "ghost" : "primary"}`,
       "data-action": "save-note",
       disabled: !textarea.value.trim() || missing.length > 0,
       onclick: () => void this.save(textarea.value)
     }, existing ? "Save" : "Add note") : null;
+    const addSend = !existing && editable && !imp && this.sendsNewNotes() ? h("button", {
+      class: "btn sm primary",
+      "data-action": "save-send",
+      disabled: !textarea.value.trim() || missing.length > 0,
+      title: "Add the note and send it to your Claude Code session",
+      onclick: () => void this.save(textarea.value, { send: true })
+    }, "Add & send to Claude") : null;
     textarea.addEventListener("input", () => {
       p.draft = textarea.value;
       if (submit) submit.disabled = !textarea.value.trim() || this.missing(p, existing).length > 0;
+      if (addSend) addSend.disabled = !textarea.value.trim() || this.missing(p, existing).length > 0;
       if (improveBtn) improveBtn.disabled = !textarea.value.trim();
     });
     const isMac2 = isMacLike();
@@ -3479,6 +3496,7 @@ var Toolbar = class {
       // Delete is in the ⋯ menu; a click away or Escape closes the card.
       p.confirmDelete || imp ? null : this.noteActions([
         submit,
+        addSend,
         // A saved note the agent hasn't had yet (e.g. filed to Jira, or picked from a teammate): send just this one.
         (() => {
           const agent = existing && !existing.flow ? this.siteAgent() : void 0;
@@ -4925,9 +4943,8 @@ ${t.annotation.comment}`,
     const link = this.options.agentLink;
     if (link) {
       const st = link.state();
-      const live = st.sessions.length;
-      const dot = st.via === null ? "off" : st.reachable === false ? "warn" : live ? "on" : st.reachable ? "idle" : "off";
-      const tip = st.via === null ? "Connect a Claude Code session" : st.reachable === false ? "Claude Code isn't running for this project" : live ? `Claude Code: ${live} session${live === 1 ? "" : "s"}${st.target ? ", one picked" : ""}` : "Claude Code: no session open";
+      const dot = st.via === null ? "off" : st.reachable === false || st.sessionEnded ? "warn" : st.session || st.open ? "on" : st.reachable ? "idle" : "off";
+      const tip = st.via === null ? "Pair with your Claude Code session" : st.reachable === false ? "Claude Code isn't running for this project" : st.sessionEnded ? "The Claude Code session you paired with has ended" : st.session ? "Paired with your Claude Code session" : st.open ? "Claude Code: not paired with a session" : "Claude Code: no session open";
       if (enabled.length === 0) bar.append(h("span", { class: "sep" }));
       bar.append(h("button", {
         class: `btn claude${this.panel === "claude" ? " on" : ""}${st.via === null ? "" : " icon"}`,
@@ -4936,7 +4953,7 @@ ${t.annotation.comment}`,
         "aria-label": tip,
         "data-tip": tip,
         onclick: () => this.panel === "claude" ? this.closeClaude() : this.openClaude()
-      }, icon("agent", 15), h("i", { class: `cdot ${dot}` }), st.via === null ? h("span", { class: "lbl" }, "Connect Claude") : null));
+      }, icon("agent", 15), h("i", { class: `cdot ${dot}` }), st.via === null ? h("span", { class: "lbl" }, "Pair Claude") : null));
     }
     const locked = this.options.locked ?? [];
     const hasSettings = locked.length < 4 || this.handlers.some((hd) => {
@@ -5092,98 +5109,92 @@ ${t.annotation.comment}`,
     const link = this.options.agentLink;
     const st = link.state();
     panel.append(this.panelHead("Claude Code", st.project ? h("span", { class: "count" }, st.project) : void 0));
+    const body = h("div", { class: "claude-help" });
+    panel.append(body);
     if (st.via === null) {
-      const input = h("input", {
-        type: "text",
-        class: "pair-code",
-        "data-field": "pair-code",
-        placeholder: "47101-123456",
-        inputmode: "numeric",
-        autocomplete: "off",
-        "aria-label": "Pairing code",
-        value: this.pairing.code,
-        oninput: () => {
-          this.pairing.code = input.value;
-        },
-        onkeydown: (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            void pair();
-          }
-        }
-      });
-      const pair = async () => {
-        if (this.pairing.busy || !input.value.trim()) return;
-        this.pairing = { busy: true, code: input.value };
-        this.render();
-        try {
-          await link.pair(input.value);
-          this.pairing = { busy: false, code: "" };
-        } catch (e) {
-          this.pairing = { busy: false, code: input.value, error: e instanceof Error ? e.message : String(e) };
-          this.render();
-        }
-      };
-      panel.append(
-        h(
-          "div",
-          { class: "claude-help" },
-          h("p", {}, "Pair this page with Claude Code to send it notes, yours and the ones you import."),
-          h(
-            "ol",
-            {},
-            h("li", {}, "In Claude Code, in this project, type ", h("code", {}, "/agentic-ui:pair"), ". Or run ", h("code", {}, "npx agentic-ui-bridge pair"), " in the project."),
-            h("li", {}, "Enter the code it shows:")
-          ),
-          h(
-            "div",
-            { class: "pair-row" },
-            input,
-            h(
-              "button",
-              { class: "btn sm primary", "data-action": "pair", disabled: this.pairing.busy, onclick: () => void pair() },
-              this.pairing.busy ? h("span", { class: "spinner" }) : null,
-              "Pair"
-            )
-          ),
-          this.pairing.error ? h("p", { class: "pair-error", role: "alert" }, this.pairing.error) : null
-        )
-      );
+      body.append(h("p", {}, "Pair this page with your Claude Code session to send it notes: yours, and the ones you import."), ...this.pairForm(link));
       return;
     }
     if (st.reachable === false) {
-      panel.append(h("div", { class: "claude-help" }, h(
-        "p",
-        { class: "pair-error" },
-        `Claude Code isn't running for ${st.project ?? "this project"}. Start it in the project folder${st.via === "paired" ? ", or pair again with a new code" : ""}.`
-      )));
-    } else if (st.reachable && st.sessions.length === 0) {
-      panel.append(h("div", { class: "claude-help" }, h("p", {}, `No Claude Code session is open in ${st.project ?? "the project"}. Start one there: notes you send now wait for it.`)));
-    }
-    if (st.sessions.length) {
-      const pick = (id) => link.setTarget(id);
-      const option = (id, title, sub) => h(
-        "label",
-        { class: `session${st.target === id ? " on" : ""}` },
-        h("input", { type: "radio", name: "claude-target", "data-session": id ?? "any", checked: st.target === id, onchange: () => pick(id) }),
-        h("span", { class: "session-text" }, h("strong", {}, title), h("span", {}, sub))
-      );
-      panel.append(
-        h("h3", {}, "Notes go to"),
+      body.append(h("p", { class: "pair-error" }, `Claude Code isn't running for ${st.project ?? "this project"}. Start it in the project folder, then pair with it again.`), ...this.pairForm(link));
+    } else if (st.session) {
+      body.append(
         h(
           "div",
-          { class: "sessions", role: "radiogroup", "aria-label": "Claude Code session that gets notes" },
-          option(null, "Any session", st.sessions.length > 1 ? "The first to take each note" : "The one that's open, or the next you start"),
-          ...st.sessions.map((x, i) => option(x.id, `${x.agent ?? "Claude Code"} ${st.sessions.length > 1 ? i + 1 : ""}`.trim(), sessionLine(x)))
-        )
+          { class: "paired" },
+          h("i", { class: "cdot on" }),
+          h("span", { class: "session-text" }, h("strong", {}, `Paired with ${st.session.agent ?? "Claude Code"}`), h("span", {}, sessionLine(st.session)))
+        ),
+        h("p", {}, "Notes you send go to this session only.")
+      );
+    } else if (st.sessionEnded) {
+      body.append(h("p", { class: "pair-error" }, "The session you paired with has ended. Pair with the one you're using:"), ...this.pairForm(link));
+    } else if (st.reachable) {
+      body.append(
+        h("p", {}, st.open ? `Notes go to whichever Claude Code session in ${st.project ?? "the project"} takes them first (${st.open} open). To send them to your session only, pair with it:` : `No Claude Code session is open in ${st.project ?? "the project"}. Start one there and pair with it:`),
+        ...this.pairForm(link)
       );
     }
     panel.append(h(
       "div",
       { class: "panel-foot" },
-      h("span", {}, st.via === "env" ? "Connected by init --claude (.env.development.local)" : "Paired in this browser"),
+      h("span", {}, st.via === "env" ? "Connected by init --claude" : "Paired in this browser"),
       st.via === "paired" ? h("button", { class: "btn sm ghost", "data-action": "unpair", onclick: () => link.unpair() }, "Disconnect") : null
     ));
+  }
+  /** How to get a code from a Claude Code session, and the box to enter it. */
+  pairForm(link) {
+    const input = h("input", {
+      type: "text",
+      class: "pair-code",
+      "data-field": "pair-code",
+      placeholder: "47101-123456",
+      inputmode: "numeric",
+      autocomplete: "off",
+      "aria-label": "Pairing code",
+      value: this.pairing.code,
+      oninput: () => {
+        this.pairing.code = input.value;
+      },
+      onkeydown: (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void pair();
+        }
+      }
+    });
+    const pair = async () => {
+      if (this.pairing.busy || !input.value.trim()) return;
+      this.pairing = { busy: true, code: input.value };
+      this.render();
+      try {
+        await link.pair(input.value);
+        this.pairing = { busy: false, code: "" };
+      } catch (e) {
+        this.pairing = { busy: false, code: input.value, error: e instanceof Error ? e.message : String(e) };
+        this.render();
+      }
+    };
+    return [
+      h(
+        "ol",
+        {},
+        h("li", {}, "In your Claude Code session, type ", h("code", {}, "/agentic-ui:pair"), "."),
+        h("li", {}, "Enter the code it shows:")
+      ),
+      h(
+        "div",
+        { class: "pair-row" },
+        input,
+        h(
+          "button",
+          { class: "btn sm primary", "data-action": "pair", disabled: this.pairing.busy, onclick: () => void pair() },
+          this.pairing.busy ? h("span", { class: "spinner" }) : null,
+          "Pair"
+        )
+      ),
+      ...this.pairing.error ? [h("p", { class: "pair-error", role: "alert" }, this.pairing.error)] : []
+    ];
   }
   panelHead(title, extra) {
     return h(
@@ -6161,7 +6172,6 @@ function resolveUi(u, errors) {
 
 // packages/toolbar/src/agent-link.ts
 var PAIRING = "agentic-ui:claude-pairing";
-var TARGET = "agentic-ui:claude-target";
 function readPairing() {
   try {
     const v = JSON.parse(localStorage.getItem(PAIRING) ?? "null");
@@ -6172,19 +6182,22 @@ function readPairing() {
 }
 var isMcp = (h2) => h2.name === "mcp" && typeof h2.sessions === "function";
 async function agentLink(handlers, changed) {
+  var _a;
   const fromEnv = handlers.find(isMcp) ?? null;
-  let paired = null;
   const make = async (p) => (await import("./claude.js")).mcp({ port: p.port, token: p.token });
-  const stored = fromEnv ? null : readPairing();
-  if (stored) paired = await make(stored);
+  let pairing = readPairing();
+  let paired = pairing ? await make(pairing) : null;
+  const current = () => paired ?? fromEnv;
   const listeners = /* @__PURE__ */ new Set();
-  let target = null;
-  try {
-    target = localStorage.getItem(TARGET);
-  } catch {
-  }
-  let st = { via: fromEnv ? "env" : paired ? "paired" : null, reachable: null, ...(stored == null ? void 0 : stored.project) ? { project: stored.project } : {}, sessions: [], target: null };
-  const current = () => fromEnv ?? paired;
+  const fresh = () => ({
+    via: paired ? "paired" : fromEnv ? "env" : null,
+    reachable: null,
+    ...(pairing == null ? void 0 : pairing.project) ? { project: pairing.project } : {},
+    session: null,
+    sessionEnded: false,
+    open: 0
+  });
+  let st = fresh();
   const notify = () => {
     for (const fn of listeners) {
       try {
@@ -6193,12 +6206,7 @@ async function agentLink(handlers, changed) {
       }
     }
   };
-  const apply = () => {
-    var _a;
-    const live = st.sessions.some((s) => s.id === target) ? target : null;
-    (_a = current()) == null ? void 0 : _a.setSession(live);
-    st = { ...st, target: live };
-  };
+  (_a = current()) == null ? void 0 : _a.setSession((pairing == null ? void 0 : pairing.session) ?? null, true);
   const link = {
     state: () => st,
     async refresh() {
@@ -6206,11 +6214,12 @@ async function agentLink(handlers, changed) {
       if (!h2) return;
       try {
         const feed = await h2.sessions();
-        st = { ...st, reachable: true, project: feed.project, sessions: feed.sessions.filter((s) => s.connected).sort((a, b) => a.startedAt.localeCompare(b.startedAt)) };
+        const live = feed.sessions.filter((s) => s.connected);
+        const mine = (pairing == null ? void 0 : pairing.session) ? live.find((s) => s.id === pairing.session) ?? null : null;
+        st = { ...st, reachable: true, project: feed.project, session: mine, sessionEnded: !!(pairing == null ? void 0 : pairing.session) && !mine, open: live.length };
       } catch {
-        st = { ...st, reachable: false, sessions: [] };
+        st = { ...st, reachable: false, session: null, open: 0 };
       }
-      apply();
       notify();
     },
     subscribe(fn) {
@@ -6220,12 +6229,14 @@ async function agentLink(handlers, changed) {
     async pair(code) {
       const { pairBridge } = await import("./claude.js");
       const p = await pairBridge(code);
+      pairing = { port: p.port, token: p.token, project: p.project, ...p.session ? { session: p.session.id } : {} };
       try {
-        localStorage.setItem(PAIRING, JSON.stringify(p));
+        localStorage.setItem(PAIRING, JSON.stringify(pairing));
       } catch {
       }
-      paired = await make(p);
-      st = { via: "paired", reachable: null, project: p.project, sessions: [], target: null };
+      paired = await make(pairing);
+      paired.setSession(pairing.session ?? null, true);
+      st = { ...fresh(), session: p.session ?? null, reachable: true };
       changed();
     },
     unpair() {
@@ -6233,19 +6244,11 @@ async function agentLink(handlers, changed) {
         localStorage.removeItem(PAIRING);
       } catch {
       }
+      pairing = null;
       paired = null;
-      st = { via: fromEnv ? "env" : null, reachable: null, sessions: [], target: null };
+      fromEnv == null ? void 0 : fromEnv.setSession(null);
+      st = fresh();
       changed();
-    },
-    setTarget(id) {
-      target = id;
-      try {
-        if (id) localStorage.setItem(TARGET, id);
-        else localStorage.removeItem(TARGET);
-      } catch {
-      }
-      apply();
-      notify();
     }
   };
   return { link, handler: current };
