@@ -125,7 +125,7 @@ function mcp(config, options = {}) {
         };
       } catch (err) {
         if (/session this page paired with has ended/.test(err.message)) {
-          return { ok: false, message: "The Claude Code session you paired with has ended. Pair again from the session you're using (/agentic-ui:pair)." };
+          return { ok: false, message: "The Claude Code session you paired with has ended. Pair again from the session you're using (/agentic-ui-pair)." };
         }
         return { ok: false, message: err instanceof TypeError ? NOT_RUNNING : `Bridge error: ${err.message}` };
       }
@@ -175,7 +175,7 @@ function mcpFromEnv(value, options = {}) {
 }
 async function pairBridge(code) {
   const m = code.trim().match(/^(\d{2,5})-(\d{6})$/);
-  if (!m) throw new Error("The code looks like 47101-123456: run /agentic-ui:pair in Claude Code to get one.");
+  if (!m) throw new Error("The code looks like 47101-123456: run /agentic-ui-pair in Claude Code to get one.");
   const port = Number(m[1]);
   let res;
   try {

@@ -8995,7 +8995,7 @@ async function startDaemon(opts) {
       const given = typeof body?.code === "string" ? body.code.trim().replace(/^\d+-/, "") : "";
       if (!pairing || pairing.expires < Date.now()) {
         pairing = null;
-        throw new HttpError(410, "no pairing code is active; get a new one with /agentic-ui:pair in Claude Code (or `agentic-ui pair`)");
+        throw new HttpError(410, "no pairing code is active; get a new one with /agentic-ui-pair in Claude Code (or `agentic-ui pair`)");
       }
       if (!tokensMatch(given, pairing.code)) {
         pairing.attempts += 1;
@@ -39344,7 +39344,7 @@ Pairing code for ${path8.basename(root)}:
     ${code}
 
 The Agentic UI toolbar in your app (npm run dev): click Pair Claude on its bar
-and enter this code. (A code from /agentic-ui:pair in Claude Code also pairs
+and enter this code. (A code from /agentic-ui-pair in Claude Code also pairs
 the toolbar with that session.)
 The Chrome extension: on your app's localhost page, open the extension's
 settings and enter it in the site's pairing box.

@@ -5179,7 +5179,7 @@ ${t.annotation.comment}`,
       h(
         "ol",
         {},
-        h("li", {}, "In your Claude Code session, type ", h("code", {}, "/agentic-ui:pair"), "."),
+        h("li", {}, "In your Claude Code session, type ", h("code", {}, "/agentic-ui-pair"), ". (Not there? Run ", h("code", {}, "npx agentic-ui init --claude"), " once and restart Claude Code.)"),
         h("li", {}, "Enter the code it shows:")
       ),
       h(

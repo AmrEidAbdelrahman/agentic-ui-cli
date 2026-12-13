@@ -19,7 +19,7 @@ export interface AgentLink {
     /** Asks the bridge about the session again. */
     refresh(): Promise<void>;
     subscribe(fn: () => void): () => void;
-    /** Pairs with the code from `/agentic-ui:pair`. Throws with a sentence for people. */
+    /** Pairs with the code from `/agentic-ui-pair`. Throws with a sentence for people. */
     pair(code: string): Promise<void>;
     /** Forgets the pairing made here (not the env file's connection). */
     unpair(): void;

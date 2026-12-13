@@ -376,6 +376,16 @@ ${head}
 });
 `;
 }
+var PAIR_SKILL = `---
+name: agentic-ui-pair
+description: Pair the Agentic UI toolbar on the dev page (npm run dev) with this Claude Code session, so the notes sent from it come here. Use when the developer asks to pair or connect the toolbar.
+allowed-tools: mcp__agentic-ui__pair_extension
+---
+
+<!-- ${MARKER} -->
+
+Call the \`pair_extension\` tool from the agentic-ui MCP server. Show the developer the pairing code exactly as it returns it, then tell them: on the dev page, click **Pair Claude** on the Agentic UI toolbar, enter the code and click **Pair**. Notes they send from the toolbar then come to this session. Say nothing else.
+`;
 var SKILL = `---
 name: fix-ui-annotations
 description: Fix the UI annotations sent from the Agentic UI toolbar or Chrome extension, either through the local agentic-ui MCP server, as Jira tickets labeled agentic-ui, as Azure DevOps work items tagged agentic-ui, or as Linear, GitHub or GitLab issues labeled agentic-ui. Use when asked to fix pending annotations, UI notes, toolbar comments, a Jira key such as SHOP-142, an Azure DevOps work item such as #1234, a Linear issue such as ENG-12, a GitHub issue such as acme/shop#12, a GitLab issue such as web/shop#12, or the open agentic-ui tickets, or to keep fixing annotations as they come in.
@@ -646,18 +656,21 @@ ${line}
     mkdirSync2(path3.join(root, ".cursor"), { recursive: true });
     registerServer(path3.join(root, ".cursor/mcp.json"), server, "Cursor", record, manual);
   }
-  const skillFile = path3.join(root, ".claude/skills/fix-ui-annotations/SKILL.md");
-  if (!existsSync3(skillFile)) {
-    mkdirSync2(path3.dirname(skillFile), { recursive: true });
-    writeFileSync2(skillFile, SKILL);
-    record(skillFile, "created", "Claude Code skill");
-  } else if (readFileSync3(skillFile, "utf8").includes(MARKER) && readFileSync3(skillFile, "utf8") !== SKILL) {
-    writeFileSync2(skillFile, SKILL);
-    record(skillFile, "updated", "Claude Code skill");
-  } else {
-    record(skillFile, "unchanged");
-  }
+  writeSkill(path3.join(root, ".claude/skills/fix-ui-annotations/SKILL.md"), SKILL, "Claude Code skill", record);
+  writeSkill(path3.join(root, ".claude/skills/agentic-ui-pair/SKILL.md"), PAIR_SKILL, "/agentic-ui-pair in Claude Code: pairs the toolbar with that session", record);
   return { project, changes, manual, installCommand: command, wired, extension };
+}
+function writeSkill(file, content, note, record) {
+  if (!existsSync3(file)) {
+    mkdirSync2(path3.dirname(file), { recursive: true });
+    writeFileSync2(file, content);
+    record(file, "created", note);
+  } else if (readFileSync3(file, "utf8").includes(MARKER) && readFileSync3(file, "utf8") !== content) {
+    writeFileSync2(file, content);
+    record(file, "updated", note);
+  } else {
+    record(file, "unchanged");
+  }
 }
 function hadClaude(entry, layout) {
   const dirs = [entry, layout].filter((f) => !!f).map((f) => path3.dirname(f));
@@ -896,12 +909,12 @@ ${claude ? `Claude Code, in development:
      agentic-ui MCP server it asks about:
      ${project.root}
   2. npm run dev. To send notes to one session only, click Pair Claude on the toolbar
-     and enter the code /agentic-ui:pair shows in it.
+     and enter the code /agentic-ui-pair shows in it.
   3. Leave a note (or import a tester's), click Send to Claude Code (or Add & send),
      and in Claude Code: "fix the pending UI notes".
 
 ` : `Claude Code in development: click Pair Claude on the toolbar and enter the code
-/agentic-ui:pair shows in your Claude Code session. Or connect the project for good:
+/agentic-ui-pair shows in your Claude Code session. Set that up once with:
 npx agentic-ui init --claude
 
 `}${config} decides which builds get the toolbar and what it does.

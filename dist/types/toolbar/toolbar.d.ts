@@ -28,7 +28,7 @@ export interface InitOptions {
     }>;
     /**
      * Claude Code in development: the Claude panel pairs this page with a session's bridge (a code
-     * from /agentic-ui:pair), shows the project's sessions, and picks the one that gets notes.
+     * from /agentic-ui-pair), shows the project's sessions, and picks the one that gets notes.
      */
     agentLink?: AgentLink;
     /** A panel to open once mounted (the host mounts again after pairing). */

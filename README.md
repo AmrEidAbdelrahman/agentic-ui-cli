@@ -7,7 +7,7 @@ One install has everything: the toolbar, its build plugin for Vite, Next.js and 
 ## 1. Install
 
 ```sh
-npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.7.1"
+npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.7.2"
 ```
 
 Pin the tag so `npm ci` stays reproducible. pnpm and yarn take the same spec. For a private repository, the machine (and CI) needs git access to it.
@@ -66,7 +66,7 @@ Import is on in development only. `features: { import: true }` offers it in othe
 
 In development builds (`npm run dev`), notes can go straight to Claude Code: the ones you make, and the testers' notes you import. Claude gets each note's element, source file, screenshot and problems, works on it, and its status and replies show on the pin.
 
-**Pair with your session.** Click **Pair Claude** on the bar. In the Claude Code session you're working in, type `/agentic-ui:pair` (it comes with the agentic-ui Claude Code plugin), enter the code it shows and click **Pair**. The toolbar is now paired with that session only: the notes you send go to it and no other session, and the Claude button's dot is green while it's open. If the session ends, the toolbar says so and sends nothing until you pair with the one you're using. **Disconnect** in the Claude panel forgets the pairing.
+**Pair with your session.** Click **Pair Claude** on the bar. In the Claude Code session you're working in, type `/agentic-ui-pair` (`npx agentic-ui init --claude` adds it; restart Claude Code after), enter the code it shows and click **Pair**. The toolbar is now paired with that session only: the notes you send go to it and no other session, and the Claude button's dot is green while it's open. If the session ends, the toolbar says so and sends nothing until you pair with the one you're using. **Disconnect** in the Claude panel forgets the pairing.
 
 **Send as you go.** While paired, a new note has **Add & send to Claude**: it's saved and goes to your session right away. **Send to Claude Code** on the bar sends the drafts you have, including notes you imported, and each saved note's card can send just that one. Then ask Claude to "fix the pending UI notes".
 
@@ -78,6 +78,7 @@ In development builds (`npm run dev`), notes can go straight to Claude Code: the
 | `.agentic-ui/local.json` | The bridge's port and token. It ignores itself in git. |
 | `.env.development.local` | The same port and token for the dev server. Git-ignored. |
 | `.claude/skills/fix-ui-annotations/SKILL.md` | The skill Claude uses for the notes. |
+| `.claude/skills/agentic-ui-pair/SKILL.md` | `/agentic-ui-pair`: pairs the toolbar with the Claude Code session you type it in. |
 
 Without a pairing, notes go to whichever Claude Code session in the project takes them first. A code from `npx agentic-ui-bridge pair` (outside Claude Code) connects to the project the same way, without a session.
 

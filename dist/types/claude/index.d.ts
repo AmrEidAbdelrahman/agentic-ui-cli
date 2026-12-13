@@ -74,7 +74,7 @@ export declare function mcp(config: BridgeConfig, options?: McpHandlerOptions): 
  */
 export declare function mcpFromEnv(value: string | undefined, options?: McpHandlerOptions): McpHandler | null;
 /**
- * Pairs a dev page on localhost with a project's bridge, using the code that `/agentic-ui:pair` in
+ * Pairs a dev page on localhost with a project's bridge, using the code that `/agentic-ui-pair` in
  * Claude Code (or `agentic-ui-bridge pair`) shows: "<port>-<6 digits>". Returns what `mcp()` needs.
  */
 export declare function pairBridge(code: string): Promise<BridgeConfig & {
