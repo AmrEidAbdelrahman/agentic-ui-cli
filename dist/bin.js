@@ -384,7 +384,7 @@ allowed-tools: mcp__agentic-ui__pair_extension
 
 <!-- ${MARKER} -->
 
-Call the \`pair_extension\` tool from the agentic-ui MCP server. Show the developer the pairing code exactly as it returns it, then tell them: on the dev page, click **Pair Claude** on the Agentic UI toolbar, enter the code and click **Pair**. Notes they send from the toolbar then come to this session. Say nothing else.
+Call the \`pair_extension\` tool from the agentic-ui MCP server. Show the developer the pairing code exactly as it returns it, then tell them: on the dev page, click **Pair Claude** on the Agentic UI toolbar, enter the code and click **Pair**. Notes they send from the toolbar then come to this session. Then add, as is: "For notes to reach me as they're sent (rather than when you ask me to fix the pending UI notes), start Claude Code with \`claude --dangerously-load-development-channels server:agentic-ui\`." Say nothing else.
 `;
 var SKILL = `---
 name: fix-ui-annotations
@@ -906,7 +906,9 @@ Next:
 
 ${claude ? `Claude Code, in development:
   1. Start Claude Code in this folder (restart it if it's running) and allow the
-     agentic-ui MCP server it asks about:
+     agentic-ui MCP server it asks about. For notes to reach it as they're sent:
+     claude --dangerously-load-development-channels server:agentic-ui
+     (Claude Code only lets a server push into a session when it's started this way.)
      ${project.root}
   2. npm run dev. To send notes to one session only, click Pair Claude on the toolbar
      and enter the code /agentic-ui-pair shows in it.

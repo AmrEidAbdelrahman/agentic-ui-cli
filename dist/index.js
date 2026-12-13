@@ -791,6 +791,8 @@ button.link { border: 0; padding: 0; margin-left: 4px; background: none; font: i
 .pair-row { display: flex; gap: 6px; }
 .pair-row .pair-code { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.04em; }
 .pair-error { color: var(--danger); margin: 8px 0 0; }
+.claude-help .claude-hint { color: var(--faint); font-size: 11.5px; }
+.claude-help .claude-hint code { word-break: break-all; }
 .claude-help .paired { display: flex; align-items: flex-start; gap: 10px; padding: 10px; margin-bottom: 8px; border-radius: 8px; background: var(--accent-soft); }
 .claude-help .paired .cdot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--resolved); }
 .session-text { display: grid; gap: 1px; font-size: 12.5px; }
@@ -5125,7 +5127,8 @@ ${t.annotation.comment}`,
           h("i", { class: "cdot on" }),
           h("span", { class: "session-text" }, h("strong", {}, `Paired with ${st.session.agent ?? "Claude Code"}`), h("span", {}, sessionLine(st.session)))
         ),
-        h("p", {}, "Notes you send go to this session only.")
+        h("p", {}, "Notes you send go to this session only."),
+        h("p", { class: "claude-hint" }, "For Claude to start on them as they arrive, start that session with ", h("code", {}, "claude --dangerously-load-development-channels server:agentic-ui"), '. Otherwise ask it to "fix the pending UI notes".')
       );
     } else if (st.sessionEnded) {
       body.append(h("p", { class: "pair-error" }, "The session you paired with has ended. Pair with the one you're using:"), ...this.pairForm(link));
