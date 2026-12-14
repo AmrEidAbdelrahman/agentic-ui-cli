@@ -12,6 +12,12 @@ npm i -D @agentic-ui-dev-tool/toolbar
 
 Or `pnpm add -D @agentic-ui-dev-tool/toolbar`, or `yarn add -D @agentic-ui-dev-tool/toolbar`.
 
+**Installed it from GitHub before 0.8.2?** It was called `@agentic-ui/toolbar` then. Swap the package and run init again; it moves your config, start file, build config and agent settings to the new name:
+
+```sh
+npm rm @agentic-ui/toolbar && npm i -D @agentic-ui-dev-tool/toolbar && npx agentic-ui init
+```
+
 ## 2. Set it up
 
 In your app's folder (the one with `package.json`):

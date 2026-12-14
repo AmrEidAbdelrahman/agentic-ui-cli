@@ -615,10 +615,12 @@ async function runInit(options) {
   const packages = extension ? EXTENSION_PACKAGES : standalone ? STANDALONE_PACKAGES : packagesFor(framework, project.ui);
   const unknown = (options.agents ?? []).filter((a) => !AGENTS.includes(a));
   if (unknown.length) throw new InitError(`init knows these agents: ${AGENTS.join(", ")}. Not: ${unknown.join(", ")}.`);
+  const renamed = standalone ? renameOldPackage(project) : [];
   const agents = /* @__PURE__ */ new Set([...options.agents ?? [], ...options.claude ? ["claude"] : []]);
   const claude = standalone && (agents.size > 0 || hadClaude(project.entry, project.layout));
   const bridge = (standalone ? claude : true) && framework !== "angular";
   const changes = [];
+  for (const f of renamed) changes.push({ file: posix(path4.relative(appDir, f)) || ".", action: "updated", note: `imports the package as ${PACKAGE}` });
   const manual = [];
   const show = (file) => posix(path4.relative(appDir, file)) || ".";
   const record = (file, action, note) => changes.push({ file: show(file), action, ...note ? { note } : {} });
@@ -796,11 +798,37 @@ function writeSkill(file, content, note, record) {
     record(file, "unchanged");
   }
 }
+var PACKAGE = "@agentic-ui-dev-tool/toolbar";
+var OLD_PACKAGE = ["@agentic-ui", "toolbar"].join("/");
+function renameOldPackage(project) {
+  if (OLD_PACKAGE === PACKAGE) return [];
+  const { appDir, root } = project;
+  const files = /* @__PURE__ */ new Set();
+  for (const dir of [appDir, root]) {
+    for (const name of readdirSync2(dir)) if (/^(vite|next|webpack|agentic-ui)\.config\.[cm]?[jt]s$/.test(name)) files.add(path4.join(dir, name));
+    for (const f of [".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json"]) files.add(path4.join(dir, f));
+  }
+  for (const f of [project.entry, project.layout]) {
+    if (!f) continue;
+    for (const x of ["ts", "js"]) files.add(path4.join(path4.dirname(f), `agentic-ui.start.${x}`));
+  }
+  const changed = [];
+  for (const f of files) {
+    if (!existsSync4(f)) continue;
+    const text = readFileSync4(f, "utf8");
+    const next = text.replace(new RegExp(`${OLD_PACKAGE.replace(/[/.-]/g, "\\$&")}(?![\\w-])`, "g"), PACKAGE);
+    if (next !== text) {
+      writeFileSync3(f, next);
+      changed.push(f);
+    }
+  }
+  return changed;
+}
 function hadClaude(entry, layout) {
   const dirs = [entry, layout].filter((f) => !!f).map((f) => path4.dirname(f));
   return dirs.some((d) => ["ts", "js"].some((x) => {
     const f = path4.join(d, `agentic-ui.start.${x}`);
-    return existsSync4(f) && readFileSync4(f, "utf8").includes("@agentic-ui-dev-tool/toolbar/claude");
+    return existsSync4(f) && readFileSync4(f, "utf8").includes(`${PACKAGE}/claude`);
   }));
 }
 var ENV_DEFINE = "__AGENTIC_UI_ENV__";
