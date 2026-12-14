@@ -13,13 +13,15 @@ export interface AgentLinkState {
     sessionEnded: boolean;
     /** Without a paired session: how many sessions are open (notes go to the first that takes them). */
     open: number;
+    /** The coding agent notes go to, e.g. "Claude Code" or "Codex", once known. */
+    agent?: string;
 }
 export interface AgentLink {
     state(): AgentLinkState;
     /** Asks the bridge about the session again. */
     refresh(): Promise<void>;
     subscribe(fn: () => void): () => void;
-    /** Pairs with the code from `/agentic-ui-pair`. Throws with a sentence for people. */
+    /** Pairs with the code the agent shows (`/agentic-ui-pair`, or "pair the toolbar"). Throws with a sentence for people. */
     pair(code: string): Promise<void>;
     /** Forgets the pairing made here (not the env file's connection). */
     unpair(): void;

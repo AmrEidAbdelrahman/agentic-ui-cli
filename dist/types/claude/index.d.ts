@@ -61,6 +61,8 @@ export interface McpHandler extends Handler {
      * `strict`: never to another session; sending fails while it isn't connected.
      */
     setSession(id: string | null, strict?: boolean): void;
+    /** The coding agent the notes go to, e.g. "Codex": names the button and the messages. */
+    setAgent(name: string): void;
 }
 /**
  * Sends annotations to the local bridge, where Claude Code picks them up over

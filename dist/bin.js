@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 // packages/cli/src/detect.ts
-import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync2 } from "fs";
-import path2 from "path";
+import { existsSync as existsSync3, readdirSync, readFileSync as readFileSync3 } from "fs";
+import path3 from "path";
 
 // packages/bridge/src/config.ts
 import { randomBytes } from "crypto";
@@ -70,12 +70,108 @@ async function ensureConfig(root) {
   return config;
 }
 
+// packages/bridge/src/setup.ts
+import { copyFileSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, realpathSync, writeFileSync as writeFileSync2 } from "fs";
+import { homedir } from "os";
+import path2 from "path";
+var BIN_DIR = path2.join(".agentic-ui", "bin");
+var BIN_FILE = "bridge.mjs";
+var SERVER_NAME = "agentic-ui";
+var SETUP_AGENTS = ["codex", "grok", "gemini", "cursor", "copilot"];
+function setupTarget(agent, opts) {
+  const editorBin = `\${userHome}/${BIN_DIR.split(path2.sep).join("/")}/${BIN_FILE}`;
+  const editorArgs = (name) => [editorBin, "mcp", "--agent", name, "--root", "${workspaceFolder}"];
+  switch (agent) {
+    case "codex":
+      return { agent, label: "Codex", file: path2.join(opts.home, ".codex/config.toml"), format: "toml", project: false, command: "node", args: [opts.bin, "mcp", "--agent", "codex"], extra: { startup_timeout_sec: 20 } };
+    case "grok":
+      return { agent, label: "Grok Build", file: path2.join(opts.home, ".grok/config.toml"), format: "toml", project: false, command: "node", args: [opts.bin, "mcp", "--agent", "grok"] };
+    case "gemini":
+      return { agent, label: "Gemini CLI", file: path2.join(opts.home, ".gemini/settings.json"), format: "json", key: "mcpServers", project: false, command: "node", args: [opts.bin, "mcp", "--agent", "gemini"] };
+    case "cursor":
+      return { agent, label: "Cursor", file: path2.join(opts.root, ".cursor/mcp.json"), format: "json", key: "mcpServers", project: true, command: "node", args: editorArgs("cursor") };
+    case "copilot":
+      return { agent, label: "GitHub Copilot (VS Code)", file: path2.join(opts.root, ".vscode/mcp.json"), format: "json", key: "servers", project: true, command: "node", args: editorArgs("copilot"), extra: { type: "stdio" } };
+  }
+}
+var tomlString = (s) => JSON.stringify(s);
+function tomlValue(v) {
+  if (typeof v === "string") return tomlString(v);
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (Array.isArray(v)) return `[${v.map(tomlValue).join(", ")}]`;
+  throw new Error(`can't write ${typeof v} to TOML`);
+}
+function withTomlServer(text, entry) {
+  const header = `[mcp_servers.${SERVER_NAME}]`;
+  const table = [header, ...Object.entries(entry).map(([k, v]) => `${k} = ${tomlValue(v)}`)].join("\n");
+  const lines = text.split("\n");
+  const isOurs = (l) => /^\s*\[\s*mcp_servers\s*\.\s*("agentic-ui"|agentic-ui)\s*\]\s*(#.*)?$/.test(l);
+  const start = lines.findIndex(isOurs);
+  if (start < 0) {
+    const body = text.replace(/\s*$/, "");
+    return `${body}${body ? "\n\n" : ""}${table}
+`;
+  }
+  let end = start + 1;
+  while (end < lines.length && !(/^\s*\[/.test(lines[end]) && !lines[end].includes(`${SERVER_NAME}.`))) end++;
+  while (end > start + 1 && lines[end - 1].trim() === "") end--;
+  return [...lines.slice(0, start), table, ...lines.slice(end)].join("\n").replace(/\s*$/, "\n");
+}
+function writeServer(t) {
+  const entry = { ...t.extra?.type ? { type: t.extra.type } : {}, command: t.command, args: t.args, ...Object.fromEntries(Object.entries(t.extra ?? {}).filter(([k]) => k !== "type")) };
+  const existed = existsSync2(t.file);
+  const before = existed ? readFileSync2(t.file, "utf8") : "";
+  let after;
+  if (t.format === "toml") {
+    after = withTomlServer(before, entry);
+  } else {
+    let json = {};
+    if (before.trim()) {
+      try {
+        json = JSON.parse(before);
+      } catch {
+        throw new Error(`${t.file} isn't valid JSON (comments aren't supported), so it was left alone. Add this under "${t.key}": "${SERVER_NAME}": ${JSON.stringify(entry)}`);
+      }
+    }
+    const servers = json[t.key] && typeof json[t.key] === "object" ? json[t.key] : {};
+    json[t.key] = { ...servers, [SERVER_NAME]: entry };
+    after = `${JSON.stringify(json, null, 2)}
+`;
+  }
+  if (after === before) return "unchanged";
+  mkdirSync2(path2.dirname(t.file), { recursive: true });
+  writeFileSync2(t.file, after);
+  return existed ? "updated" : "created";
+}
+function installBridge(running, home, bundled) {
+  if (!bundled) return { file: running, copied: false };
+  const file = path2.join(home, BIN_DIR, BIN_FILE);
+  const same = existsSync2(file) && realpathSync(file) === realpathSync(running);
+  if (same) return { file, copied: false };
+  const changed = !existsSync2(file) || !readFileSync2(file).equals(readFileSync2(running));
+  if (changed) {
+    mkdirSync2(path2.dirname(file), { recursive: true });
+    copyFileSync(running, file);
+  }
+  return { file, copied: changed };
+}
+function runSetup(agent, opts) {
+  if (!SETUP_AGENTS.includes(agent)) {
+    throw new Error(`setup knows ${SETUP_AGENTS.join(", ")}. Claude Code uses the agentic-ui plugin instead; for another MCP client, add this server yourself: node ~/.agentic-ui/bin/bridge.mjs mcp --agent mcp`);
+  }
+  const home = opts.home ?? homedir();
+  const bridge = installBridge(opts.running, home, opts.bundled);
+  const target = setupTarget(agent, { home, root: opts.root, bin: bridge.file });
+  if (!opts.bundled && target.project) target.args[0] = bridge.file;
+  return { target, action: writeServer(target), bridge };
+}
+
 // packages/cli/src/detect.ts
 var InitError = class extends Error {
 };
 function readJson(file) {
   try {
-    return JSON.parse(readFileSync2(file, "utf8"));
+    return JSON.parse(readFileSync3(file, "utf8"));
   } catch {
     throw new InitError(`couldn't read ${file}`);
   }
@@ -83,12 +179,12 @@ function readJson(file) {
 function detectPackageManager(appDir, root, pkg) {
   const declared = typeof pkg.packageManager === "string" ? pkg.packageManager.split("@")[0] : void 0;
   if (declared === "pnpm" || declared === "yarn" || declared === "bun" || declared === "npm") return declared;
-  for (let dir = appDir; ; dir = path2.dirname(dir)) {
-    if (existsSync2(path2.join(dir, "pnpm-lock.yaml"))) return "pnpm";
-    if (existsSync2(path2.join(dir, "yarn.lock"))) return "yarn";
-    if (existsSync2(path2.join(dir, "bun.lock")) || existsSync2(path2.join(dir, "bun.lockb"))) return "bun";
-    if (existsSync2(path2.join(dir, "package-lock.json"))) return "npm";
-    if (dir === root || path2.dirname(dir) === dir) return "npm";
+  for (let dir = appDir; ; dir = path3.dirname(dir)) {
+    if (existsSync3(path3.join(dir, "pnpm-lock.yaml"))) return "pnpm";
+    if (existsSync3(path3.join(dir, "yarn.lock"))) return "yarn";
+    if (existsSync3(path3.join(dir, "bun.lock")) || existsSync3(path3.join(dir, "bun.lockb"))) return "bun";
+    if (existsSync3(path3.join(dir, "package-lock.json"))) return "npm";
+    if (dir === root || path3.dirname(dir) === dir) return "npm";
   }
 }
 var NOT_PAGES = /* @__PURE__ */ new Set(["node_modules", "dist", "build", "out", "public", "coverage", "dist-staging"]);
@@ -97,27 +193,27 @@ function htmlPages(appDir) {
   const walk = (dir, depth) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (e.name.startsWith(".")) continue;
-      const p = path2.join(dir, e.name);
+      const p = path3.join(dir, e.name);
       if (e.isDirectory()) {
         if (depth < 4 && !NOT_PAGES.has(e.name)) walk(p, depth + 1);
       } else if (e.name.endsWith(".html")) found.push(p);
     }
   };
   walk(appDir, 0);
-  const main2 = path2.join(appDir, "index.html");
-  return [main2, ...found.filter((f) => f !== main2).sort()].filter((f) => existsSync2(f));
+  const main2 = path3.join(appDir, "index.html");
+  return [main2, ...found.filter((f) => f !== main2).sort()].filter((f) => existsSync3(f));
 }
 function pageEntry(appDir, html) {
-  const text = readFileSync2(html, "utf8");
+  const text = readFileSync3(html, "utf8");
   const m = text.match(/<script[^>]*type=["']module["'][^>]*src=["']([^"']+)["']/i) ?? text.match(/<script[^>]*src=["']([^"']+)["'][^>]*type=["']module["']/i);
   if (!m || /^(https?:)?\/\//.test(m[1])) return null;
   const src = m[1].split(/[?#]/)[0];
-  const file = src.startsWith("/") ? path2.join(appDir, src.slice(1)) : path2.join(path2.dirname(html), src);
-  return existsSync2(file) ? file : null;
+  const file = src.startsWith("/") ? path3.join(appDir, src.slice(1)) : path3.join(path3.dirname(html), src);
+  return existsSync3(file) ? file : null;
 }
 function viteEntries(appDir) {
-  const html = path2.join(appDir, "index.html");
-  if (!existsSync2(html)) throw new InitError("found Vite but no index.html; add the dev-only import to your entry file by hand (see the README)");
+  const html = path3.join(appDir, "index.html");
+  if (!existsSync3(html)) throw new InitError("found Vite but no index.html; add the dev-only import to your entry file by hand (see the README)");
   const main2 = pageEntry(appDir, html);
   if (!main2) throw new InitError("couldn't find the module script in index.html, or the file it points at");
   const all = [main2];
@@ -130,14 +226,14 @@ function viteEntries(appDir) {
 function nextLayout(appDir) {
   for (const dir of ["app", "src/app"]) {
     for (const ext of ["tsx", "jsx", "js", "ts"]) {
-      const file = path2.join(appDir, dir, `layout.${ext}`);
-      if (existsSync2(file)) return file;
+      const file = path3.join(appDir, dir, `layout.${ext}`);
+      if (existsSync3(file)) return file;
     }
   }
   throw new InitError("found Next.js but no App Router root layout (app/layout.tsx); the Pages Router is not supported yet");
 }
 function angularApp(appDir) {
-  const file = path2.join(appDir, "angular.json");
+  const file = path3.join(appDir, "angular.json");
   const json = readJson(file);
   const projects = json.projects ?? {};
   const name = (typeof json.defaultProject === "string" && projects[json.defaultProject] ? json.defaultProject : void 0) ?? Object.keys(projects).find((k) => projects[k]?.projectType === "application");
@@ -145,13 +241,13 @@ function angularApp(appDir) {
   const options = projects[name]?.architect?.build?.options ?? {};
   const main2 = options.browser ?? options.main;
   if (typeof main2 !== "string") throw new InitError(`couldn't find the browser entry (build options "browser") of ${name} in angular.json`);
-  const entry = path2.join(appDir, main2);
-  if (!existsSync2(entry)) throw new InitError(`angular.json points at ${main2}, which doesn't exist`);
+  const entry = path3.join(appDir, main2);
+  if (!existsSync3(entry)) throw new InitError(`angular.json points at ${main2}, which doesn't exist`);
   return { angular: { file, project: name }, entry };
 }
 function detectProject(appDir, options = {}) {
-  const pkgFile = path2.join(appDir, "package.json");
-  if (!existsSync2(pkgFile)) throw new InitError(`no package.json in ${appDir}; run init in your app's folder`);
+  const pkgFile = path3.join(appDir, "package.json");
+  if (!existsSync3(pkgFile)) throw new InitError(`no package.json in ${appDir}; run init in your app's folder`);
   const pkg = readJson(pkgFile);
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   if (options.extension) {
@@ -161,7 +257,7 @@ function detectProject(appDir, options = {}) {
       root: root2,
       framework: deps.next ? "next" : deps.vite ? "vite" : "other",
       packageManager: detectPackageManager(appDir, root2, pkg),
-      typescript: existsSync2(path2.join(appDir, "tsconfig.json"))
+      typescript: existsSync3(path3.join(appDir, "tsconfig.json"))
     };
   }
   if (deps["@sveltejs/kit"]) throw new InitError("this is a SvelteKit app, which init can't set up yet. Set it up by hand: the build plugin in vite.config, and the start module loaded from src/hooks.client.ts (see the README)");
@@ -169,7 +265,7 @@ function detectProject(appDir, options = {}) {
   let framework;
   let ui;
   if (deps["@angular/core"]) {
-    if (!existsSync2(path2.join(appDir, "angular.json"))) throw new InitError("found Angular but no angular.json; init sets up Angular CLI apps. Set others up by hand (see the README)");
+    if (!existsSync3(path3.join(appDir, "angular.json"))) throw new InitError("found Angular but no angular.json; init sets up Angular CLI apps. Set others up by hand (see the README)");
     framework = "angular";
     ui = "angular";
   } else if (deps.next) {
@@ -191,7 +287,7 @@ function detectProject(appDir, options = {}) {
     framework,
     ui,
     packageManager: detectPackageManager(appDir, root, pkg),
-    typescript: existsSync2(path2.join(appDir, "tsconfig.json"))
+    typescript: existsSync3(path3.join(appDir, "tsconfig.json"))
   };
   if (framework === "vite") {
     project.entries = viteEntries(appDir);
@@ -215,8 +311,9 @@ function stagingBuild(p) {
 
 // packages/cli/src/init.ts
 import { spawn, spawnSync } from "child_process";
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, unlinkSync, writeFileSync as writeFileSync2 } from "fs";
-import path3 from "path";
+import { existsSync as existsSync4, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync4, unlinkSync, writeFileSync as writeFileSync3 } from "fs";
+import { homedir as homedir2 } from "os";
+import path4 from "path";
 
 // packages/cli/src/templates.ts
 var MARKER = "Added by `agentic-ui init`";
@@ -384,7 +481,7 @@ allowed-tools: mcp__agentic-ui__pair_extension
 
 <!-- ${MARKER} -->
 
-Call the \`pair_extension\` tool from the agentic-ui MCP server. Show the developer the pairing code exactly as it returns it, then tell them: on the dev page, click **Pair Claude** on the Agentic UI toolbar, enter the code and click **Pair**. Notes they send from the toolbar then come to this session. Then add, as is: "For notes to reach me as they're sent (rather than when you ask me to fix the pending UI notes), start Claude Code with \`claude --dangerously-load-development-channels server:agentic-ui\`." Say nothing else.
+Call the \`pair_extension\` tool from the agentic-ui MCP server. Show the developer the pairing code exactly as it returns it, then tell them: on the dev page, click **Pair agent** on the Agentic UI toolbar, enter the code and click **Pair**. Notes they send from the toolbar then come to this session. Then add, as is: "For notes to reach me as they're sent (rather than when you ask me to fix the pending UI notes), start Claude Code with \`claude --dangerously-load-development-channels server:agentic-ui\`." Say nothing else.
 `;
 var SKILL = `---
 name: fix-ui-annotations
@@ -491,6 +588,7 @@ Annotations filed to GitLab become issues labeled \`agentic-ui\`, with the scree
 `;
 
 // packages/cli/src/init.ts
+var AGENTS = ["claude", "cursor", "copilot", "codex", "gemini", "grok"];
 function installCommand(pm, packages) {
   switch (pm) {
     case "pnpm":
@@ -508,37 +606,40 @@ var defaultRun = (command, args, cwd) => new Promise((resolve, reject) => {
   child.on("error", reject);
   child.on("exit", (code) => code === 0 ? resolve() : reject(new Error(`${command} exited with code ${code}`)));
 });
-var posix = (p) => p.split(path3.sep).join("/");
+var posix = (p) => p.split(path4.sep).join("/");
 async function runInit(options) {
   const extension = options.extension === true;
   const standalone = options.standalone === true && !extension;
-  const project = detectProject(path3.resolve(options.cwd), { extension });
+  const project = detectProject(path4.resolve(options.cwd), { extension });
   const { appDir, root, framework, typescript } = project;
   const packages = extension ? EXTENSION_PACKAGES : standalone ? STANDALONE_PACKAGES : packagesFor(framework, project.ui);
-  const claude = standalone && (options.claude === true || hadClaude(project.entry, project.layout));
+  const unknown = (options.agents ?? []).filter((a) => !AGENTS.includes(a));
+  if (unknown.length) throw new InitError(`init knows these agents: ${AGENTS.join(", ")}. Not: ${unknown.join(", ")}.`);
+  const agents = /* @__PURE__ */ new Set([...options.agents ?? [], ...options.claude ? ["claude"] : []]);
+  const claude = standalone && (agents.size > 0 || hadClaude(project.entry, project.layout));
   const bridge = (standalone ? claude : true) && framework !== "angular";
   const changes = [];
   const manual = [];
-  const show = (file) => posix(path3.relative(appDir, file)) || ".";
+  const show = (file) => posix(path4.relative(appDir, file)) || ".";
   const record = (file, action, note) => changes.push({ file: show(file), action, ...note ? { note } : {} });
-  if (standalone && options.claude && framework === "angular") manual.push("The Claude Code connection isn't available for the Angular CLI yet: notes leave by download or Copy.");
+  if (standalone && agents.size > 0 && framework === "angular") manual.push("The coding agent connection isn't available for the Angular CLI yet: notes leave by download or Copy.");
   const generate = (file, content, note) => {
-    if (!existsSync3(file)) {
-      mkdirSync2(path3.dirname(file), { recursive: true });
-      writeFileSync2(file, content);
+    if (!existsSync4(file)) {
+      mkdirSync3(path4.dirname(file), { recursive: true });
+      writeFileSync3(file, content);
       record(file, "created", note);
       return;
     }
-    const now = readFileSync3(file, "utf8");
+    const now = readFileSync4(file, "utf8");
     if (!now.includes(MARKER)) record(file, "unchanged", "already exists and was not written by init; left as is");
     else if (now === content) record(file, "unchanged");
     else {
-      writeFileSync2(file, content);
+      writeFileSync3(file, content);
       record(file, "updated", note);
     }
   };
   const removeOld = (file) => {
-    if (existsSync3(file) && readFileSync3(file, "utf8").includes(MARKER)) {
+    if (existsSync4(file) && readFileSync4(file, "utf8").includes(MARKER)) {
       unlinkSync(file);
       record(file, "removed", "replaced by agentic-ui.start");
     }
@@ -546,14 +647,14 @@ async function runInit(options) {
   const [cmd, args] = installCommand(project.packageManager, packages);
   const command = `${cmd} ${args.join(" ")}`;
   if (options.install !== false && !standalone) {
-    const pkg = JSON.parse(readFileSync3(path3.join(appDir, "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync4(path4.join(appDir, "package.json"), "utf8"));
     const have = { ...pkg.dependencies, ...pkg.devDependencies };
     if (packages.every((p) => have[p])) {
-      record(path3.join(appDir, "package.json"), "unchanged", "packages already installed");
+      record(path4.join(appDir, "package.json"), "unchanged", "packages already installed");
     } else {
       try {
         await (options.run ?? defaultRun)(cmd, args, appDir);
-        record(path3.join(appDir, "package.json"), "updated", "installed the dev dependencies");
+        record(path4.join(appDir, "package.json"), "updated", "installed the dev dependencies");
       } catch (err) {
         throw new InitError(`installing packages failed (${err.message}). Run it yourself: ${command}`);
       }
@@ -573,43 +674,43 @@ async function runInit(options) {
     const ts = typescript ? "ts" : "js";
     if (framework === "angular") {
       const entry = project.entry;
-      generate(path3.join(appDir, "agentic-ui.config.ts"), configFile("ts", "angular"), "which builds get the toolbar, and what it does");
-      let configPath = posix(path3.relative(path3.dirname(entry), path3.join(appDir, "agentic-ui.config")));
+      generate(path4.join(appDir, "agentic-ui.config.ts"), configFile("ts", "angular"), "which builds get the toolbar, and what it does");
+      let configPath = posix(path4.relative(path4.dirname(entry), path4.join(appDir, "agentic-ui.config")));
       if (!configPath.startsWith(".")) configPath = `./${configPath}`;
-      generate(path3.join(path3.dirname(entry), "agentic-ui.start.ts"), startModule({ framework, ui: "angular", standalone, configPath }));
-      const code = readFileSync3(entry, "utf8");
+      generate(path4.join(path4.dirname(entry), "agentic-ui.start.ts"), startModule({ framework, ui: "angular", standalone, configPath }));
+      const code = readFileSync4(entry, "utf8");
       if (code.includes("agentic-ui.start")) record(entry, "unchanged");
       else {
-        writeFileSync2(entry, `${code.replace(/\s*$/, "\n")}${ANGULAR_HOOK}`);
+        writeFileSync3(entry, `${code.replace(/\s*$/, "\n")}${ANGULAR_HOOK}`);
         record(entry, "updated", "loads the toolbar in builds whose configuration names an environment");
       }
       wireAngular(project, record, manual, show);
     } else wireBuild(project, generate, record, manual, show, standalone);
     if (framework === "vite") {
       const entry = project.entry;
-      generate(path3.join(path3.dirname(entry), `agentic-ui.start.${ts}`), startModule({ framework, ui: project.ui, standalone, claude }));
-      removeOld(path3.join(path3.dirname(entry), `agentic-ui.dev.${ts}`));
+      generate(path4.join(path4.dirname(entry), `agentic-ui.start.${ts}`), startModule({ framework, ui: project.ui, standalone, claude }));
+      removeOld(path4.join(path4.dirname(entry), `agentic-ui.dev.${ts}`));
       for (const page of project.entries ?? [entry]) {
-        let spec = posix(path3.relative(path3.dirname(page), path3.join(path3.dirname(entry), "agentic-ui.start")));
+        let spec = posix(path4.relative(path4.dirname(page), path4.join(path4.dirname(entry), "agentic-ui.start")));
         if (!spec.startsWith(".")) spec = `./${spec}`;
         const hook = viteHook(spec);
-        const code = readFileSync3(page, "utf8");
+        const code = readFileSync4(page, "utf8");
         if (code.includes("agentic-ui.start")) record(page, "unchanged");
         else if (page === entry && code.includes(OLD_VITE_HOOK.trim())) {
-          writeFileSync2(page, code.replace(OLD_VITE_HOOK.trim(), hook.trim()));
+          writeFileSync3(page, code.replace(OLD_VITE_HOOK.trim(), hook.trim()));
           record(page, "updated", "loads the toolbar in builds whose config has it");
         } else {
-          writeFileSync2(page, `${code.replace(/\s*$/, "\n")}${hook}`);
+          writeFileSync3(page, `${code.replace(/\s*$/, "\n")}${hook}`);
           record(page, "updated", page === entry ? "loads the toolbar in builds whose config has it" : "loads it on this page too");
         }
       }
     } else if (framework === "next") {
       const layout = project.layout;
-      const dir = path3.dirname(layout);
-      generate(path3.join(dir, `agentic-ui.start.${ts}`), startModule({ framework: "next", ui: "react", standalone, claude }));
-      removeOld(path3.join(dir, `agentic-ui.dev.${ts}`));
-      generate(path3.join(dir, `agentic-ui-toolbar.${typescript ? "tsx" : "jsx"}`), nextComponent(typescript));
-      const code = readFileSync3(layout, "utf8");
+      const dir = path4.dirname(layout);
+      generate(path4.join(dir, `agentic-ui.start.${ts}`), startModule({ framework: "next", ui: "react", standalone, claude }));
+      removeOld(path4.join(dir, `agentic-ui.dev.${ts}`));
+      generate(path4.join(dir, `agentic-ui-toolbar.${typescript ? "tsx" : "jsx"}`), nextComponent(typescript));
+      const code = readFileSync4(layout, "utf8");
       if (code.includes("AgenticUIToolbar")) record(layout, "unchanged");
       else if (!code.includes("</body>")) {
         manual.push(`Add \`import { AgenticUIToolbar } from './agentic-ui-toolbar';\` to ${show(layout)} and render <AgenticUIToolbar /> inside <body>.`);
@@ -618,7 +719,7 @@ async function runInit(options) {
         const directive = withComponent.match(/^(?:\s*(['"])use [\w-]+\1;?[ \t]*\n)*/)[0];
         const updated = `${directive}import { AgenticUIToolbar } from './agentic-ui-toolbar';
 ${withComponent.slice(directive.length)}`;
-        writeFileSync2(layout, updated);
+        writeFileSync3(layout, updated);
         record(layout, "updated", "renders <AgenticUIToolbar /> (nothing in builds without the toolbar)");
       }
     }
@@ -626,63 +727,86 @@ ${withComponent.slice(directive.length)}`;
   if (!extension && !bridge) return { project, changes, manual, installCommand: command, wired, extension };
   const hadConfig = readConfig(root) !== null;
   const config = await ensureConfig(root);
-  record(path3.join(root, ".agentic-ui", "local.json"), hadConfig ? "unchanged" : "created", hadConfig ? void 0 : "bridge port and token (git-ignored)");
+  record(path4.join(root, ".agentic-ui", "local.json"), hadConfig ? "unchanged" : "created", hadConfig ? void 0 : "bridge port and token (git-ignored)");
   if (!extension) writeEnv();
   function writeEnv() {
     if (framework !== "vite" && framework !== "next") return;
-    const envFile = path3.join(appDir, ".env.development.local");
+    const envFile = path4.join(appDir, ".env.development.local");
     const line = `${envVar(framework)}=${config.port}:${config.token}`;
-    const existing = existsSync3(envFile) ? readFileSync3(envFile, "utf8") : void 0;
+    const existing = existsSync4(envFile) ? readFileSync4(envFile, "utf8") : void 0;
     const pattern = new RegExp(`^${envVar(framework)}=.*$`, "m");
     if (existing === void 0) {
-      writeFileSync2(envFile, `# Agentic UI bridge (${MARKER}). Local only; do not commit.
+      writeFileSync3(envFile, `# Agentic UI bridge (${MARKER}). Local only; do not commit.
 ${line}
 `, { mode: 384 });
       record(envFile, "created", "bridge port and token for the dev server");
     } else if (existing.includes(line)) {
       record(envFile, "unchanged");
     } else {
-      writeFileSync2(envFile, pattern.test(existing) ? existing.replace(pattern, line) : `${existing.replace(/\s*$/, "\n")}${line}
+      writeFileSync3(envFile, pattern.test(existing) ? existing.replace(pattern, line) : `${existing.replace(/\s*$/, "\n")}${line}
 `);
       record(envFile, "updated", "bridge port and token for the dev server");
     }
     ensureIgnored(envFile, appDir, root, record);
   }
-  const cli = posix(path3.relative(root, path3.join(appDir, standalone ? "node_modules/@agentic-ui/toolbar/dist/bridge.js" : "node_modules/@agentic-ui/bridge/dist/cli.js")));
-  registerServer(path3.join(root, ".mcp.json"), { command: "node", args: [cli, "mcp"] }, "Claude Code", record, manual);
-  if (options.cursor || existsSync3(path3.join(root, ".cursor"))) {
+  const cli = posix(path4.relative(root, path4.join(appDir, standalone ? "node_modules/@agentic-ui/toolbar/dist/bridge.js" : "node_modules/@agentic-ui/bridge/dist/cli.js")));
+  const has = (file) => existsSync4(file) && readFileSync4(file, "utf8").includes('"agentic-ui"');
+  const wants = (a, file) => !standalone ? a === "claude" : agents.has(a) || !!file && has(file);
+  const withClaude = wants("claude", path4.join(root, ".mcp.json"));
+  if (withClaude) registerServer(path4.join(root, ".mcp.json"), { command: "node", args: [cli, "mcp"] }, "Claude Code", record, manual);
+  if (wants("copilot", path4.join(root, ".vscode/mcp.json"))) {
+    const ws = "${workspaceFolder}";
+    mkdirSync3(path4.join(root, ".vscode"), { recursive: true });
+    registerServer(path4.join(root, ".vscode/mcp.json"), { type: "stdio", command: "node", args: [`${ws}/${cli}`, "mcp", "--agent", "copilot", "--root", ws] }, "GitHub Copilot (VS Code)", record, manual, "servers");
+  }
+  for (const a of ["codex", "gemini", "grok"]) {
+    if (!standalone || !agents.has(a)) continue;
+    try {
+      const home = options.home ?? homedir2();
+      const r = runSetup(a, { root, running: path4.join(appDir, "node_modules/@agentic-ui/toolbar/dist/bridge.js"), bundled: true, home });
+      changes.push({ file: r.target.file.replace(home, "~"), action: r.action, note: `registers the agentic-ui MCP server with ${r.target.label} (your user settings)` });
+    } catch (err) {
+      manual.push(`${a}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  const connected = [];
+  if (withClaude) connected.push("claude");
+  if (wants("copilot", path4.join(root, ".vscode/mcp.json"))) connected.push("copilot");
+  for (const a of ["codex", "gemini", "grok"]) if (standalone && agents.has(a)) connected.push(a);
+  if ((standalone ? wants("cursor") : options.cursor) || existsSync4(path4.join(root, ".cursor"))) {
+    connected.push("cursor");
     const ws = "${workspaceFolder}";
     const server = { command: "node", args: [`${ws}/${cli}`, "mcp", "--agent", "cursor", "--root", ws] };
-    mkdirSync2(path3.join(root, ".cursor"), { recursive: true });
-    registerServer(path3.join(root, ".cursor/mcp.json"), server, "Cursor", record, manual);
+    mkdirSync3(path4.join(root, ".cursor"), { recursive: true });
+    registerServer(path4.join(root, ".cursor/mcp.json"), server, "Cursor", record, manual);
   }
-  writeSkill(path3.join(root, ".claude/skills/fix-ui-annotations/SKILL.md"), SKILL, "Claude Code skill", record);
-  writeSkill(path3.join(root, ".claude/skills/agentic-ui-pair/SKILL.md"), PAIR_SKILL, "/agentic-ui-pair in Claude Code: pairs the toolbar with that session", record);
-  return { project, changes, manual, installCommand: command, wired, extension };
+  if (withClaude) writeSkill(path4.join(root, ".claude/skills/fix-ui-annotations/SKILL.md"), SKILL, "Claude Code skill", record);
+  if (withClaude) writeSkill(path4.join(root, ".claude/skills/agentic-ui-pair/SKILL.md"), PAIR_SKILL, "/agentic-ui-pair in Claude Code: pairs the toolbar with that session", record);
+  return { project, changes, manual, installCommand: command, wired, extension, ...standalone ? { agents: connected } : {} };
 }
 function writeSkill(file, content, note, record) {
-  if (!existsSync3(file)) {
-    mkdirSync2(path3.dirname(file), { recursive: true });
-    writeFileSync2(file, content);
+  if (!existsSync4(file)) {
+    mkdirSync3(path4.dirname(file), { recursive: true });
+    writeFileSync3(file, content);
     record(file, "created", note);
-  } else if (readFileSync3(file, "utf8").includes(MARKER) && readFileSync3(file, "utf8") !== content) {
-    writeFileSync2(file, content);
+  } else if (readFileSync4(file, "utf8").includes(MARKER) && readFileSync4(file, "utf8") !== content) {
+    writeFileSync3(file, content);
     record(file, "updated", note);
   } else {
     record(file, "unchanged");
   }
 }
 function hadClaude(entry, layout) {
-  const dirs = [entry, layout].filter((f) => !!f).map((f) => path3.dirname(f));
+  const dirs = [entry, layout].filter((f) => !!f).map((f) => path4.dirname(f));
   return dirs.some((d) => ["ts", "js"].some((x) => {
-    const f = path3.join(d, `agentic-ui.start.${x}`);
-    return existsSync3(f) && readFileSync3(f, "utf8").includes("@agentic-ui/toolbar/claude");
+    const f = path4.join(d, `agentic-ui.start.${x}`);
+    return existsSync4(f) && readFileSync4(f, "utf8").includes("@agentic-ui/toolbar/claude");
   }));
 }
 var ENV_DEFINE = "__AGENTIC_UI_ENV__";
 function wireAngular(project, record, manual, show) {
   const { file, project: name } = project.angular;
-  const text = readFileSync3(file, "utf8");
+  const text = readFileSync4(file, "utf8");
   let json;
   try {
     json = JSON.parse(text);
@@ -718,7 +842,7 @@ function wireAngular(project, record, manual, show) {
     record(file, "unchanged");
     return;
   }
-  writeFileSync2(file, next);
+  writeFileSync3(file, next);
   record(file, "updated", added ? 'adds a "staging" configuration, and sets the environment the toolbar reads per configuration' : "sets the environment the toolbar reads per configuration");
 }
 function addImports(code, lines) {
@@ -734,26 +858,26 @@ function wireBuild(project, generate, record, manual, show, standalone = false) 
   const plugin = pluginImport(project.framework === "next" ? "next" : "vite", standalone);
   const { appDir, framework } = project;
   const names = framework === "vite" ? ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs", "vite.config.cjs"] : ["next.config.ts", "next.config.mjs", "next.config.js", "next.config.cjs"];
-  const found = names.map((n) => path3.join(appDir, n)).find((f) => existsSync3(f));
+  const found = names.map((n) => path4.join(appDir, n)).find((f) => existsSync4(f));
   const typeModule = (() => {
     try {
-      return JSON.parse(readFileSync3(path3.join(appDir, "package.json"), "utf8")).type === "module";
+      return JSON.parse(readFileSync4(path4.join(appDir, "package.json"), "utf8")).type === "module";
     } catch {
       return false;
     }
   })();
-  const bundlerFile = found ?? (framework === "next" ? path3.join(appDir, "next.config.mjs") : void 0);
+  const bundlerFile = found ?? (framework === "next" ? path4.join(appDir, "next.config.mjs") : void 0);
   if (!bundlerFile) {
     manual.push(`Found no vite.config. Add \`agenticUI({ config: uiConfig })\` from '${plugin}' to your Vite plugins, with \`import uiConfig from './agentic-ui.config'\`.`);
     return;
   }
-  const ext = path3.extname(bundlerFile);
+  const ext = path4.extname(bundlerFile);
   const kind = ext === ".ts" || ext === ".mts" ? "ts" : ext === ".cjs" || ext === ".js" && framework === "next" && !typeModule ? "cjs" : "esm";
   const configName = kind === "ts" ? "agentic-ui.config.ts" : kind === "cjs" ? "agentic-ui.config.cjs" : "agentic-ui.config.mjs";
-  generate(path3.join(appDir, configName), configFile(kind), "which builds get the toolbar, and what it does");
+  generate(path4.join(appDir, configName), configFile(kind), "which builds get the toolbar, and what it does");
   const configImport = kind === "ts" ? "import uiConfig from './agentic-ui.config';" : kind === "cjs" ? "const uiConfig = require('./agentic-ui.config.cjs');" : "import uiConfig from './agentic-ui.config.mjs';";
   if (!found) {
-    writeFileSync2(bundlerFile, `// ${MARKER}.
+    writeFileSync3(bundlerFile, `// ${MARKER}.
 import { withAgenticUI } from '${plugin}';
 ${configImport}
 
@@ -762,12 +886,12 @@ export default withAgenticUI({}, { config: uiConfig });
     record(bundlerFile, "created", "reads agentic-ui.config at build time");
     return;
   }
-  const code = readFileSync3(bundlerFile, "utf8");
+  const code = readFileSync4(bundlerFile, "utf8");
   if (framework === "vite") {
     const older = `agenticUI({ config: uiConfig })`;
     if (code.includes(older) && code.includes(configImport)) {
       const next3 = code.replace(older, "agenticUI()").replace(new RegExp(`^${configImport.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ 	]*\\r?\\n`, "m"), "");
-      writeFileSync2(bundlerFile, next3);
+      writeFileSync3(bundlerFile, next3);
       record(bundlerFile, "updated", "agenticUI() now finds agentic-ui.config itself");
       return;
     }
@@ -781,7 +905,7 @@ export default withAgenticUI({}, { config: uiConfig });
     }
     let next2 = code.replace(/plugins\s*:\s*\[/, (m) => `${m}agenticUI(), `);
     next2 = addImports(next2, [`import { agenticUI } from '${plugin}';`]);
-    writeFileSync2(bundlerFile, next2);
+    writeFileSync3(bundlerFile, next2);
     record(bundlerFile, "updated", "adds the agenticUI plugin, which reads agentic-ui.config");
     if (code.includes("agenticSource(")) manual.push(`${show(bundlerFile)} also has agenticSource(); agenticUI() adds the same source attributes, so remove agenticSource().`);
     return;
@@ -801,49 +925,50 @@ export default withAgenticUI({}, { config: uiConfig });
 ${wrapped}
 `;
   next = addImports(next, [kind === "cjs" ? `const { withAgenticUI } = require('${plugin}');` : `import { withAgenticUI } from '${plugin}';`, configImport]);
-  writeFileSync2(bundlerFile, next);
+  writeFileSync3(bundlerFile, next);
   record(bundlerFile, "updated", "wraps the config in withAgenticUI, which reads agentic-ui.config");
 }
-function registerServer(file, server, agent, record, manual) {
+function registerServer(file, server, agent, record, manual, key = "mcpServers") {
   let mcp = {};
-  if (existsSync3(file)) {
+  if (existsSync4(file)) {
     try {
-      mcp = JSON.parse(readFileSync3(file, "utf8"));
+      mcp = JSON.parse(readFileSync4(file, "utf8"));
     } catch {
-      manual.push(`${path3.basename(path3.dirname(file)) === ".cursor" ? ".cursor/" : ""}${path3.basename(file)} isn't valid JSON, so init left it alone. Add this server under "mcpServers": "agentic-ui": ${JSON.stringify(server)}`);
+      const dir = path4.basename(path4.dirname(file));
+      manual.push(`${dir.startsWith(".") ? `${dir}/` : ""}${path4.basename(file)} isn't valid JSON, so init left it alone. Add this server under "${key}": "agentic-ui": ${JSON.stringify(server)}`);
       return;
     }
   }
-  if (JSON.stringify(mcp.mcpServers?.["agentic-ui"]) === JSON.stringify(server)) {
+  if (JSON.stringify(mcp[key]?.["agentic-ui"]) === JSON.stringify(server)) {
     record(file, "unchanged");
     return;
   }
-  const existed = existsSync3(file);
-  mcp.mcpServers = { ...mcp.mcpServers, "agentic-ui": server };
-  writeFileSync2(file, `${JSON.stringify(mcp, null, 2)}
+  const existed = existsSync4(file);
+  mcp[key] = { ...mcp[key], "agentic-ui": server };
+  writeFileSync3(file, `${JSON.stringify(mcp, null, 2)}
 `);
   record(file, existed ? "updated" : "created", `registers the agentic-ui MCP server with ${agent}`);
 }
 function ensureIgnored(file, appDir, root, record) {
-  const gitignore = path3.join(appDir, ".gitignore");
-  const inGit = existsSync3(path3.join(root, ".git"));
+  const gitignore = path4.join(appDir, ".gitignore");
+  const inGit = existsSync4(path4.join(root, ".git"));
   let ignored;
   if (inGit) {
     ignored = spawnSync("git", ["check-ignore", "-q", file], { cwd: appDir }).status === 0;
   } else {
-    ignored = !existsSync3(gitignore) || /^\s*(\*\.local|\.env\*?\.local|\.env\.development\.local)\s*$/m.test(readFileSync3(gitignore, "utf8"));
+    ignored = !existsSync4(gitignore) || /^\s*(\*\.local|\.env\*?\.local|\.env\.development\.local)\s*$/m.test(readFileSync4(gitignore, "utf8"));
   }
   if (ignored) return;
-  const before = existsSync3(gitignore) ? readFileSync3(gitignore, "utf8") : "";
-  writeFileSync2(gitignore, `${before.replace(/\s*$/, before ? "\n\n" : "")}# Local env files (hold the agentic-ui bridge token)
+  const before = existsSync4(gitignore) ? readFileSync4(gitignore, "utf8") : "";
+  writeFileSync3(gitignore, `${before.replace(/\s*$/, before ? "\n\n" : "")}# Local env files (hold the agentic-ui bridge token)
 .env*.local
 `);
   record(gitignore, before ? "updated" : "created", "ignores .env*.local");
 }
 function resolvesFrom(appDir, pkg) {
-  for (let dir = appDir; ; dir = path3.dirname(dir)) {
-    if (existsSync3(path3.join(dir, "node_modules", pkg, "package.json"))) return true;
-    if (path3.dirname(dir) === dir) return false;
+  for (let dir = appDir; ; dir = path4.dirname(dir)) {
+    if (existsSync4(path4.join(dir, "node_modules", pkg, "package.json"))) return true;
+    if (path4.dirname(dir) === dir) return false;
   }
 }
 function dockerNodeModulesVolumes(root, appDir) {
@@ -857,8 +982,8 @@ function dockerNodeModulesVolumes(root, appDir) {
     }
     for (const name of names) {
       if (!/^(docker-)?compose([.-][\w.-]+)?\.ya?ml$/.test(name)) continue;
-      const file = path3.join(dir, name);
-      if (/^\s*-\s*["']?(?:[^"'\s]*:)?\/?[^"'\s]*\/node_modules["']?\s*$/m.test(readFileSync3(file, "utf8"))) found.add(file);
+      const file = path4.join(dir, name);
+      if (/^\s*-\s*["']?(?:[^"'\s]*:)?\/?[^"'\s]*\/node_modules["']?\s*$/m.test(readFileSync4(file, "utf8"))) found.add(file);
     }
   }
   return [...found];
@@ -868,18 +993,39 @@ function dockerNodeModulesVolumes(root, appDir) {
 var HELP = `agentic-ui <command>
 
 Commands:
-  init [--claude] [--wire]
+  init [--agent <names>] [--claude] [--wire]
                   Set up the Agentic UI toolbar in this app (React, Vue or Svelte on Vite,
                   Next.js App Router, Angular CLI): writes agentic-ui.config, adds the
                   build plugin (or angular.json defines), and loads the toolbar in
                   builds whose config has it (staging by default).
-                  --claude: also connect Claude Code in development (npm run dev):
-                  notes, and testers' notes you import, go to it with one click.
+                  --agent: also connect coding agents in development (npm run dev):
+                  notes, and testers' notes you import, go to them with one click.
+                  Any of ${AGENTS.join(", ")}, comma-separated
+                  (e.g. --agent codex,cursor). --claude is --agent claude.
                   Staging and production builds never get the connection.
                   --wire: hook it in even if Docker keeps node_modules in a volume
                   (after installing the package in the container)
 
 Run it in your app's folder (the one with package.json).`;
+var LABEL = { claude: "Claude Code", cursor: "Cursor", copilot: "GitHub Copilot (VS Code)", codex: "Codex", gemini: "Gemini CLI", grok: "Grok" };
+function agentSteps(a) {
+  switch (a) {
+    case "claude":
+      return `Claude Code: start it in this folder and allow the agentic-ui server it asks about.
+    For notes to reach it as they're sent, start it with:
+      claude --dangerously-load-development-channels server:agentic-ui
+    Pair: type /agentic-ui-pair in the session, then Pair agent on the toolbar.`;
+    case "cursor":
+      return `Cursor: open this folder and turn on the agentic-ui server (Settings > MCP).
+    Pair: ask the agent to "pair the toolbar", then Pair agent on the toolbar.`;
+    case "copilot":
+      return `GitHub Copilot: open this folder in VS Code and start the agentic-ui server
+    (.vscode/mcp.json), in agent mode. Pair: ask it to "pair the toolbar".`;
+    default:
+      return `${LABEL[a]}: restart it in this folder (it reads your user settings).
+    Pair: ask it to "pair the toolbar", then Pair agent on the toolbar.`;
+  }
+}
 function report(r) {
   const { project } = r;
   const name = projectName(project);
@@ -896,7 +1042,7 @@ Agentic UI toolbar: set up ${/^[AEIOU]/.test(name) ? "an" : "a"} ${name} app in 
     return;
   }
   const config = r.changes.find((c) => /^agentic-ui\.config\./.test(c.file))?.file ?? "agentic-ui.config";
-  const claude = r.changes.some((c) => c.file.endsWith(".mcp.json"));
+  const agents = r.agents ?? [];
   console.log(`
 Next:
   1. Build for staging: ${stagingBuild(project)}.
@@ -904,20 +1050,14 @@ Next:
      Notes has the download buttons; ?feedback=off hides the toolbar again.
   3. A production build contains none of it. It's also in development (npm run dev).
 
-${claude ? `Claude Code, in development:
-  1. Start Claude Code in this folder (restart it if it's running) and allow the
-     agentic-ui MCP server it asks about. For notes to reach it as they're sent:
-     claude --dangerously-load-development-channels server:agentic-ui
-     (Claude Code only lets a server push into a session when it's started this way.)
-     ${project.root}
-  2. npm run dev. To send notes to one session only, click Pair Claude on the toolbar
-     and enter the code /agentic-ui-pair shows in it.
-  3. Leave a note (or import a tester's), click Send to Claude Code (or Add & send),
-     and in Claude Code: "fix the pending UI notes".
+${agents.length ? `Coding agents, in development (npm run dev):
+${agents.map((a) => `  - ${agentSteps(a)}`).join("\n")}
+  Then leave a note (or import a tester's) and click Send on the bar, or Add & send.
+  Only Claude Code starts on notes as they arrive; ask the others to "fix my UI notes"
+  (say "keep going" and they watch for more).
 
-` : `Claude Code in development: click Pair Claude on the toolbar and enter the code
-/agentic-ui-pair shows in your Claude Code session. Set that up once with:
-npx agentic-ui init --claude
+` : `Coding agents in development: connect one with npx agentic-ui init --agent <name>
+(${AGENTS.join(", ")}), then click Pair agent on the toolbar.
 
 `}${config} decides which builds get the toolbar and what it does.
 `);
@@ -925,7 +1065,11 @@ npx agentic-ui init --claude
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd === "init") {
-    report(await runInit({ cwd: process.cwd(), standalone: true, install: false, wire: rest.includes("--wire"), claude: rest.includes("--claude") }));
+    const at = rest.findIndex((a) => a === "--agent" || a === "--agents" || a.startsWith("--agent="));
+    const value = at < 0 ? void 0 : rest[at].includes("=") ? rest[at].split("=")[1] : rest[at + 1];
+    if (at >= 0 && (!value || value.startsWith("-"))) throw new InitError(`name the agents: --agent ${AGENTS.join(",")}`);
+    const agents = value ? value.split(",").map((a) => a.trim().toLowerCase()).filter(Boolean) : [];
+    report(await runInit({ cwd: process.cwd(), standalone: true, install: false, wire: rest.includes("--wire"), claude: rest.includes("--claude"), agents }));
     return;
   }
   console.log(HELP);

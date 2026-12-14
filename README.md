@@ -7,7 +7,7 @@ One install has everything: the toolbar, its build plugin for Vite, Next.js and 
 ## 1. Install
 
 ```sh
-npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.7.4"
+npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.8.0"
 ```
 
 Pin the tag so `npm ci` stays reproducible. pnpm and yarn take the same spec. For a private repository, the machine (and CI) needs git access to it.
@@ -58,39 +58,42 @@ The replay records the page itself (its DOM, with rrweb), not the screen: no sha
 
 ## A tester's notes on your own copy
 
-A tester downloads their notes as **PDF** or **JSON** (a `.zip` when they have screenshots) and sends you the file. The PDF carries the notes inside it as an attachment, so it imports just like the JSON; PDFs made before 0.6.1 don't, and can't be imported. In your development build, open **Notes** and click **Import › From a file…**: their notes show as pins on the same pages of your local app, in the linked-site colour, with their screenshots and details. They arrive as drafts. With the Claude Code connection (below), click **Claude Code** on the bar and they go straight to it, with their screenshots. Without it, **Copy** puts them on the clipboard with every detail, ready to paste into Claude Code or another coding agent. Importing the same file again adds nothing twice.
+A tester downloads their notes as **PDF** or **JSON** (a `.zip` when they have screenshots) and sends you the file. The PDF carries the notes inside it as an attachment, so it imports just like the JSON; PDFs made before 0.6.1 don't, and can't be imported. In your development build, open **Notes** and click **Import › From a file…**: their notes show as pins on the same pages of your local app, in the linked-site colour, with their screenshots and details. They arrive as drafts. With a coding agent connected (below), click **Send to …** on the bar and they go straight to it, with their screenshots. Without it, **Copy** puts them on the clipboard with every detail, ready to paste into any coding agent. Importing the same file again adds nothing twice.
 
 Import is on in development only. `features: { import: true }` offers it in other builds too, and `import: false` turns it off.
 
-## Claude Code, in development
+## Coding agents, in development
 
-In development builds (`npm run dev`), notes can go straight to Claude Code: the ones you make, and the testers' notes you import. Claude gets each note's element, source file, screenshot and problems, works on it, and its status and replies show on the pin.
+In development builds (`npm run dev`), notes can go straight to your coding agent: the ones you make, and the testers' notes you import. The agent gets each note's element, source file, screenshot and problems, works on it, and its status and replies show on the pin. Claude Code, Cursor, GitHub Copilot (VS Code), Codex, Gemini CLI and Grok are supported.
 
-**Pair with your session.** Click **Pair Claude** on the bar. In the Claude Code session you're working in, type `/agentic-ui-pair` (`npx agentic-ui init --claude` adds it; restart Claude Code after), enter the code it shows and click **Pair**. The toolbar is now paired with that session only: the notes you send go to it and no other session, and the Claude button's dot is green while it's open. If the session ends, the toolbar says so and sends nothing until you pair with the one you're using. **Disconnect** in the Claude panel forgets the pairing.
+**Connect the agent** once, in the app's folder:
 
-**Start Claude Code with the channel on.** For notes to reach the session as you send them, start it with:
+```sh
+npx agentic-ui init --agent claude        # or codex, cursor, copilot, gemini, grok; several: --agent codex,cursor
+```
+
+| Agent | What init adds |
+|---|---|
+| Claude Code | `.mcp.json`, and the skills `/agentic-ui-pair` and `fix-ui-annotations` in `.claude/skills/` |
+| Cursor | `.cursor/mcp.json` |
+| GitHub Copilot | `.vscode/mcp.json` (agent mode) |
+| Codex, Gemini CLI, Grok | the `agentic-ui` server in your user settings (`~/.codex/config.toml`, `~/.gemini/settings.json`, `~/.grok/config.toml`), running a copy of the bridge in `~/.agentic-ui/bin`. It finds the project from the folder the agent starts in. Run init again after updating the package. |
+
+Every agent also gets `.agentic-ui/local.json` and `.env.development.local` (the bridge's port and token, git-ignored), so the dev server can reach it. Restart the agent in the project and allow the `agentic-ui` server.
+
+**Pair with your session.** Click **Pair agent** on the bar. Get a code from the session you're working in: in Claude Code type `/agentic-ui-pair`; in the other agents, ask it to "pair the toolbar". Enter the code and click **Pair**. The toolbar is now paired with that session only: the notes you send go to it and no other session, the bar and its buttons use the agent's name ("Send to Codex"), and the dot is green while it's open. If the session ends, the toolbar says so and sends nothing until you pair with the one you're using. **Disconnect** in the panel forgets the pairing. Without a pairing, notes go to whichever session in the project takes them first.
+
+**Send as you go.** While paired, a new note has **Add & send** (to Claude, Codex…): it's saved and sent right away. **Send to …** on the bar sends the drafts you have, including notes you imported, and each saved note's card can send just that one.
+
+**When the agent starts on them.** Claude Code can start on notes the moment they arrive, if you start it with the channel on:
 
 ```sh
 claude --dangerously-load-development-channels server:agentic-ui
 ```
 
-Claude Code only lets a server push messages into a session started this way (channels are a research preview; on Team and Enterprise plans an admin must allow them). Without it, notes wait in the bridge until you ask Claude to "fix the pending UI notes".
+(Channels are a Claude Code research preview; on Team and Enterprise plans an admin must allow them.) The other agents, and Claude Code without the channel, get notes when you ask them to "fix my UI notes"; say "keep going" and they wait for more.
 
-**Send as you go.** While paired, a new note has **Add & send to Claude**: it's saved and goes to your session right away. **Send to Claude Code** on the bar sends the drafts you have, including notes you imported, and each saved note's card can send just that one. Then ask Claude to "fix the pending UI notes".
-
-**Or connect it for good** with `npx agentic-ui init --claude`, which adds:
-
-| File | What it is |
-|---|---|
-| `.mcp.json` | Registers the `agentic-ui` MCP server (the bridge inside this package) with Claude Code. Start or restart Claude Code in that folder and allow it. |
-| `.agentic-ui/local.json` | The bridge's port and token. It ignores itself in git. |
-| `.env.development.local` | The same port and token for the dev server. Git-ignored. |
-| `.claude/skills/fix-ui-annotations/SKILL.md` | The skill Claude uses for the notes. |
-| `.claude/skills/agentic-ui-pair/SKILL.md` | `/agentic-ui-pair`: pairs the toolbar with the Claude Code session you type it in. |
-
-Without a pairing, notes go to whichever Claude Code session in the project takes them first. A code from `npx agentic-ui-bridge pair` (outside Claude Code) connects to the project the same way, without a session.
-
-Only development builds can reach Claude: the Claude button comes with `features.agent`, which is on in development only, and staging and production builds don't read `.env.development.local`, so they carry no port or token. The bridge listens on 127.0.0.1 only; a pairing's token works only from the page that paired. Not available for the Angular CLI yet.
+Only development builds can reach an agent: the agent button comes with `features.agent`, which is on in development only, and staging and production builds don't read `.env.development.local`, so they carry no port or token. The bridge listens on 127.0.0.1 only; a pairing's token works only from the page that paired. Not available for the Angular CLI yet. `--claude` still works, as `--agent claude`.
 
 ## The config
 
@@ -196,5 +199,5 @@ Notes name Angular components and their files when the staging configuration lea
 - **Notes stay in the tester's browser** (localStorage, and IndexedDB for a flow's replay until it's saved) until downloaded or copied. Sending them to Jira, Azure DevOps, GitHub and others isn't in this package yet.
 - **Screenshots are drawn from the page**, with no browser prompt. They're close but not pixel-exact; images from other sites without CORS can come out blank. Form fields and `privacy.mask` elements are painted over.
 - **A replay shows the page's text as it was.** Typed values are masked, but text on the page isn't: add `privacy.mask` selectors for anything testers' replays mustn't carry.
-- **Not in this package yet:** keeping the last minutes of activity (`features.replay`), Improve, and the Claude Code bridge (that's the full `@agentic-ui/cli`). Turning them on warns at build time that they have no effect.
+- **Not in this package yet:** keeping the last minutes of activity (`features.replay`) and Improve. Turning them on warns at build time that they have no effect.
 - **Docker:** if `node_modules` lives in a container volume, install inside the container too.

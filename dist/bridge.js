@@ -38656,7 +38656,7 @@ var BridgeSession = class {
   /** The agent connected; `client` is its name and version, e.g. "claude-code 2.1.4". */
   greeting = {};
   async hello(client, agent) {
-    this.greeting = { ...client ? { client } : {}, ...agent ? { agent } : {} };
+    if (client || agent) this.greeting = { ...client ? { client } : {}, ...agent ? { agent } : {} };
     const name = agent ?? this.agent;
     await this.client.call("POST", this.path(), { ...client ? { client } : {}, ...name ? { agent: name } : {} });
   }
@@ -38916,7 +38916,7 @@ ${texts.join("\n\n---\n\n")}` }] };
       const code = await session.pairingCode();
       return text([
         `Pairing code: ${code}`,
-        'Show the developer this code exactly. In the Agentic UI toolbar on their dev page (npm run dev), they click Pair Claude on the bar, enter the code and click Pair. With the Chrome extension instead, they open its settings, choose their localhost site, enter the code under "Claude Code bridge" and click Pair.',
+        'Show the developer this code exactly. In the Agentic UI toolbar on their dev page (npm run dev), they click Pair agent on the bar, enter the code and click Pair. With the Chrome extension instead, they open its settings, choose their localhost site, enter the code under "Claude Code bridge" and click Pair.',
         "The code works once and expires in 5 minutes. The toolbar pairs with this session: the notes the developer sends from it come here."
       ].join("\n\n"));
     } catch (err) {
@@ -39351,7 +39351,7 @@ Pairing code for ${path8.basename(root)}:
 
     ${code}
 
-The Agentic UI toolbar in your app (npm run dev): click Pair Claude on its bar
+The Agentic UI toolbar in your app (npm run dev): click Pair agent on its bar
 and enter this code. (A code from /agentic-ui-pair in Claude Code also pairs
 the toolbar with that session.)
 The Chrome extension: on your app's localhost page, open the extension's

@@ -98,6 +98,7 @@ function mcp(config, options = {}) {
   const stream = options.events === false ? null : statusStream(options.events ?? (() => `${base}/events?token=${encodeURIComponent(config.token)}`));
   let session = null;
   let strict = false;
+  let agent = "Claude Code";
   const handler = {
     name: "mcp",
     label: options.label ?? "Send to Claude Code",
@@ -121,11 +122,11 @@ function mcp(config, options = {}) {
         const already = n - accepted;
         return {
           ok: true,
-          message: `Sent ${n} note${n === 1 ? "" : "s"} to ${session ? strict ? "your paired Claude Code session" : "the Claude Code session you picked" : "Claude Code"}${already > 0 ? ` (${already} already there)` : ""}. If Claude doesn't start on ${n === 1 ? "it" : "them"}, ask it to fix the pending annotations.`
+          message: `Sent ${n} note${n === 1 ? "" : "s"} to ${session ? strict ? `your paired ${agent} session` : `the ${agent} session you picked` : agent}${already > 0 ? ` (${already} already there)` : ""}. If it doesn't start on ${n === 1 ? "it" : "them"}, ask it to fix the pending UI notes.`
         };
       } catch (err) {
         if (/session this page paired with has ended/.test(err.message)) {
-          return { ok: false, message: "The Claude Code session you paired with has ended. Pair again from the session you're using (/agentic-ui-pair)." };
+          return { ok: false, message: `The ${agent} session you paired with has ended. Pair again from the session you're using.` };
         }
         return { ok: false, message: err instanceof TypeError ? NOT_RUNNING : `Bridge error: ${err.message}` };
       }
@@ -152,6 +153,10 @@ function mcp(config, options = {}) {
       const feed = await request("/feed", {}, 2e3);
       return { project: feed.project, sessions: feed.sessions };
     },
+    setAgent(name) {
+      agent = name;
+      if (!options.label) handler.label = `Send to ${name}`;
+    },
     setSession(id, only = false) {
       session = id;
       strict = !!id && only;
@@ -175,7 +180,7 @@ function mcpFromEnv(value, options = {}) {
 }
 async function pairBridge(code) {
   const m = code.trim().match(/^(\d{2,5})-(\d{6})$/);
-  if (!m) throw new Error("The code looks like 47101-123456: run /agentic-ui-pair in Claude Code to get one.");
+  if (!m) throw new Error('The code looks like 47101-123456: get one from your coding agent (/agentic-ui-pair in Claude Code, or ask another agent to "pair the toolbar").');
   const port = Number(m[1]);
   let res;
   try {
@@ -186,7 +191,7 @@ async function pairBridge(code) {
       signal: AbortSignal.timeout(5e3)
     });
   } catch {
-    throw new Error(`Nothing answered on port ${port}. Is Claude Code still running in the project?`);
+    throw new Error(`Nothing answered on port ${port}. Is your coding agent still running in the project?`);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.token) {

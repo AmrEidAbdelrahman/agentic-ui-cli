@@ -316,10 +316,6 @@ export interface ToolbarController {
 /** Bumped when the marker's meaning changes. */
 export declare const MARKER_ATTRIBUTE = "data-agentic-ui-toolbar";
 export declare const MARKER_VERSION = "0.1";
-/**
- * Who works on a note sent to a two-way handler, from its label: "Send to Codex" is "Codex",
- * and Claude Code is just "Claude". "The agent" when it's unknown.
- */
 export declare function agentWho(handlers: readonly Pick<Handler, 'name' | 'label' | 'twoWay'>[], a: Pick<Annotation, 'sentTo'>): string;
 /** The note's address with only the kept URL parameters, e.g. ?tab=billing; the rest often carry tokens. */
 export declare function withParams(url: string, search: string, keep: readonly string[]): string;
@@ -743,7 +739,7 @@ export declare class Toolbar implements ToolbarController {
     private openClaude;
     private closeClaude;
     private renderClaude;
-    /** How to get a code from a Claude Code session, and the box to enter it. */
+    /** How to get a code from a coding agent's session, and the box to enter it. */
     private pairForm;
     private panelHead;
     private renderList;
