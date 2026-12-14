@@ -1,6 +1,6 @@
 {
-  "name": "@agentic-ui/toolbar",
-  "version": "0.8.0",
+  "name": "@agentic-ui-dev-tool/toolbar",
+  "version": "0.8.1",
   "license": "MIT",
   "description": "The Agentic UI toolbar for your own builds: notes on a running app, with screenshots and downloads, set up per environment by agentic-ui.config. With its build plugin and `agentic-ui init`.",
   "type": "module",
@@ -87,5 +87,34 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AmrEidAbdelrahman/agentic-ui-cli.git"
+  },
+  "homepage": "https://github.com/AmrEidAbdelrahman/agentic-ui-cli#readme",
+  "bugs": {
+    "url": "https://github.com/AmrEidAbdelrahman/agentic-ui-cli/issues"
+  },
+  "keywords": [
+    "ui",
+    "feedback",
+    "annotations",
+    "toolbar",
+    "staging",
+    "qa",
+    "testers",
+    "screenshots",
+    "vite",
+    "nextjs",
+    "react",
+    "vue",
+    "svelte",
+    "angular",
+    "claude-code",
+    "codex",
+    "cursor",
+    "mcp",
+    "coding-agents"
+  ],
+  "author": "Amr Eid",
+  "publishConfig": {
+    "access": "public"
   }
 }

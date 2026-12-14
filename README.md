@@ -1,4 +1,4 @@
-# @agentic-ui/toolbar
+# @agentic-ui-dev-tool/toolbar
 
 The Agentic UI toolbar, built into your app: testers and clients leave notes on elements of a running build, with screenshots, and download them as a PDF, spreadsheet, web page, Markdown or JSON. One config file decides which builds get it (staging, say) and what it can do. Production builds contain none of it.
 
@@ -7,10 +7,10 @@ One install has everything: the toolbar, its build plugin for Vite, Next.js and 
 ## 1. Install
 
 ```sh
-npm i -D "@agentic-ui/toolbar@github:AmrEidAbdelrahman/agentic-ui-cli#v0.8.0"
+npm i -D @agentic-ui-dev-tool/toolbar
 ```
 
-Pin the tag so `npm ci` stays reproducible. pnpm and yarn take the same spec. For a private repository, the machine (and CI) needs git access to it.
+Or `pnpm add -D @agentic-ui-dev-tool/toolbar`, or `yarn add -D @agentic-ui-dev-tool/toolbar`.
 
 ## 2. Set it up
 
@@ -100,7 +100,7 @@ Only development builds can reach an agent: the agent button comes with `feature
 `agentic-ui.config.ts`, as init writes it:
 
 ```ts
-import { defineConfig } from '@agentic-ui/toolbar/config';
+import { defineConfig } from '@agentic-ui-dev-tool/toolbar/config';
 
 export default defineConfig({
   environments: ['development', 'staging'],
@@ -131,7 +131,7 @@ If init can't (another framework, an unusual config file), these are the pieces.
 **Build plugin**, Vite:
 
 ```ts
-import { agenticUI } from '@agentic-ui/toolbar/vite';
+import { agenticUI } from '@agentic-ui-dev-tool/toolbar/vite';
 
 // Finds agentic-ui.config.ts in the project root by itself (Vite 6.1 or later).
 export default defineConfig({ plugins: [agenticUI(), react()] });
@@ -140,22 +140,22 @@ export default defineConfig({ plugins: [agenticUI(), react()] });
 Next.js:
 
 ```ts
-import { withAgenticUI } from '@agentic-ui/toolbar/next';
+import { withAgenticUI } from '@agentic-ui-dev-tool/toolbar/next';
 import uiConfig from './agentic-ui.config';
 
 export default withAgenticUI(nextConfig, { config: uiConfig });
 ```
 
-webpack: `new AgenticUIPlugin({ config })` from `@agentic-ui/toolbar/webpack`.
+webpack: `new AgenticUIPlugin({ config })` from `@agentic-ui-dev-tool/toolbar/webpack`.
 
 **Start module** (`agentic-ui.start.ts`):
 
 ```ts
-/// <reference types="@agentic-ui/toolbar/config" />
-import { start as startToolbar } from '@agentic-ui/toolbar';
-import { attributes } from '@agentic-ui/toolbar/attributes';
-import { react } from '@agentic-ui/toolbar/react';
-import { clipboard } from '@agentic-ui/toolbar/clipboard';
+/// <reference types="@agentic-ui-dev-tool/toolbar/config" />
+import { start as startToolbar } from '@agentic-ui-dev-tool/toolbar';
+import { attributes } from '@agentic-ui-dev-tool/toolbar/attributes';
+import { react } from '@agentic-ui-dev-tool/toolbar/react';
+import { clipboard } from '@agentic-ui-dev-tool/toolbar/clipboard';
 
 export function start() {
   // attributes() first: staging builds are minified, and the build plugin writes the real
@@ -172,14 +172,14 @@ if (typeof __AGENTIC_UI__ !== 'undefined' && __AGENTIC_UI__) void import('./agen
 
 In Next.js, put that in a `useEffect` of a `'use client'` component rendered inside `<body>`. In SvelteKit, put it in `src/hooks.client.ts`; in Nuxt, in a client plugin (`plugins/agentic-ui.client.ts`), with `agenticUI()` in `nuxt.config`'s `vite.plugins`.
 
-Use the adapter for your UI library after `attributes()`: `react`, `vue` or `svelte` from `@agentic-ui/toolbar/react`, `/vue` or `/svelte`.
+Use the adapter for your UI library after `attributes()`: `react`, `vue` or `svelte` from `@agentic-ui-dev-tool/toolbar/react`, `/vue` or `/svelte`.
 
 **Angular CLI** has no plugin hook, so it works differently: `angular.json` sets `"define": { "__AGENTIC_UI_ENV__": "'staging'" }` in a configuration (`"''"` in the build's options, so production has none), the entry loads `./agentic-ui.start` when `__AGENTIC_UI_ENV__` is set, and the start module reads the config in the page:
 
 ```ts
-import { resolveConfig, start as startToolbar } from '@agentic-ui/toolbar';
-import { angular } from '@agentic-ui/toolbar/angular';
-import { clipboard } from '@agentic-ui/toolbar/clipboard';
+import { resolveConfig, start as startToolbar } from '@agentic-ui-dev-tool/toolbar';
+import { angular } from '@agentic-ui-dev-tool/toolbar/angular';
+import { clipboard } from '@agentic-ui-dev-tool/toolbar/clipboard';
 import uiConfig from '../agentic-ui.config';
 
 declare const __AGENTIC_UI_ENV__: string;

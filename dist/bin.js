@@ -321,10 +321,10 @@ var EXTENSION_PACKAGES = ["@agentic-ui/bridge"];
 function envVar(framework) {
   return framework === "vite" ? "VITE_AGENTIC_UI_BRIDGE" : "NEXT_PUBLIC_AGENTIC_UI_BRIDGE";
 }
-var STANDALONE_PACKAGES = ["@agentic-ui/toolbar"];
+var STANDALONE_PACKAGES = ["@agentic-ui-dev-tool/toolbar"];
 function packagesFor(framework, ui) {
   return [
-    "@agentic-ui/toolbar",
+    "@agentic-ui-dev-tool/toolbar",
     ...framework === "angular" ? [] : ["@agentic-ui/build-plugin", "@agentic-ui/adapter-attributes"],
     `@agentic-ui/adapter-${ui}`,
     "@agentic-ui/handler-clipboard",
@@ -332,18 +332,18 @@ function packagesFor(framework, ui) {
   ];
 }
 function pluginImport(framework, standalone) {
-  return standalone ? `@agentic-ui/toolbar/${framework}` : `@agentic-ui/build-plugin/${framework}`;
+  return standalone ? `@agentic-ui-dev-tool/toolbar/${framework}` : `@agentic-ui/build-plugin/${framework}`;
 }
 function from(name, standalone) {
   const pkg = { attributes: "adapter-attributes", react: "adapter-react", vue: "adapter-vue", svelte: "adapter-svelte", angular: "adapter-angular", clipboard: "handler-clipboard" };
-  return standalone ? `@agentic-ui/toolbar/${name}` : `@agentic-ui/${pkg[name]}`;
+  return standalone ? `@agentic-ui-dev-tool/toolbar/${name}` : `@agentic-ui/${pkg[name]}`;
 }
 function startModule(o) {
   const standalone = o.standalone === true;
   if (o.framework === "angular") {
     return `// ${MARKER}. Starts the Agentic UI toolbar as agentic-ui.config says. angular.json
 // sets __AGENTIC_UI_ENV__ per build configuration; production builds never load this file.
-import { resolveConfig, start as startToolbar } from '@agentic-ui/toolbar';
+import { resolveConfig, start as startToolbar } from '@agentic-ui-dev-tool/toolbar';
 import { angular } from '${from("angular", standalone)}';
 import { clipboard } from '${from("clipboard", standalone)}';
 import uiConfig from '${o.configPath ?? "../agentic-ui.config"}';
@@ -366,12 +366,12 @@ export function start() {
   const lines = [
     `// ${MARKER}. Starts the Agentic UI toolbar as agentic-ui.config says. Builds without`,
     "// the toolbar (production, unless the config lists it) never load this file.",
-    '/// <reference types="@agentic-ui/toolbar/config" />',
-    "import { start as startToolbar } from '@agentic-ui/toolbar';",
+    '/// <reference types="@agentic-ui-dev-tool/toolbar/config" />',
+    "import { start as startToolbar } from '@agentic-ui-dev-tool/toolbar';",
     `import { attributes } from '${from("attributes", standalone)}';`,
     `import { ${o.ui} } from '${from(o.ui, standalone)}';`,
     `import { clipboard } from '${from("clipboard", standalone)}';`,
-    ...bridge ? [`import { mcpFromEnv } from '${standalone ? "@agentic-ui/toolbar/claude" : "@agentic-ui/handler-mcp"}';`] : [],
+    ...bridge ? [`import { mcpFromEnv } from '${standalone ? "@agentic-ui-dev-tool/toolbar/claude" : "@agentic-ui/handler-mcp"}';`] : [],
     "",
     "export function start() {",
     ...bridge ? [
@@ -434,7 +434,7 @@ function configFile(kind, framework = "vite") {
 // angular.json names the build: its "development" and "staging" configurations set
 // __AGENTIC_UI_ENV__; production sets nothing, so it contains none of the toolbar.
 // Every setting: https://github.com/AmrEidAbdelrahman/agentic-ui-cli#readme
-import { defineConfig } from '@agentic-ui/toolbar/config';
+import { defineConfig } from '@agentic-ui-dev-tool/toolbar/config';
 
 export default defineConfig({
   environments: ['development', 'staging'],
@@ -450,7 +450,7 @@ export default defineConfig({
 });
 `;
   }
-  const head = kind === "cjs" ? "const { defineConfig } = require('@agentic-ui/toolbar/config');\n\nmodule.exports = defineConfig({" : "import { defineConfig } from '@agentic-ui/toolbar/config';\n\nexport default defineConfig({";
+  const head = kind === "cjs" ? "const { defineConfig } = require('@agentic-ui-dev-tool/toolbar/config');\n\nmodule.exports = defineConfig({" : "import { defineConfig } from '@agentic-ui-dev-tool/toolbar/config';\n\nexport default defineConfig({";
   return `// ${MARKER}. What the Agentic UI toolbar does in each build.
 // AGENTIC_UI_* variables override it per environment, e.g. AGENTIC_UI_FEATURES=-screenshots.
 // Every setting: https://github.com/AmrEidAbdelrahman/agentic-ui-build#readme
@@ -749,7 +749,7 @@ ${line}
     }
     ensureIgnored(envFile, appDir, root, record);
   }
-  const cli = posix(path4.relative(root, path4.join(appDir, standalone ? "node_modules/@agentic-ui/toolbar/dist/bridge.js" : "node_modules/@agentic-ui/bridge/dist/cli.js")));
+  const cli = posix(path4.relative(root, path4.join(appDir, standalone ? "node_modules/@agentic-ui-dev-tool/toolbar/dist/bridge.js" : "node_modules/@agentic-ui/bridge/dist/cli.js")));
   const has = (file) => existsSync4(file) && readFileSync4(file, "utf8").includes('"agentic-ui"');
   const wants = (a, file) => !standalone ? a === "claude" : agents.has(a) || !!file && has(file);
   const withClaude = wants("claude", path4.join(root, ".mcp.json"));
@@ -763,7 +763,7 @@ ${line}
     if (!standalone || !agents.has(a)) continue;
     try {
       const home = options.home ?? homedir2();
-      const r = runSetup(a, { root, running: path4.join(appDir, "node_modules/@agentic-ui/toolbar/dist/bridge.js"), bundled: true, home });
+      const r = runSetup(a, { root, running: path4.join(appDir, "node_modules/@agentic-ui-dev-tool/toolbar/dist/bridge.js"), bundled: true, home });
       changes.push({ file: r.target.file.replace(home, "~"), action: r.action, note: `registers the agentic-ui MCP server with ${r.target.label} (your user settings)` });
     } catch (err) {
       manual.push(`${a}: ${err instanceof Error ? err.message : String(err)}`);
@@ -800,7 +800,7 @@ function hadClaude(entry, layout) {
   const dirs = [entry, layout].filter((f) => !!f).map((f) => path4.dirname(f));
   return dirs.some((d) => ["ts", "js"].some((x) => {
     const f = path4.join(d, `agentic-ui.start.${x}`);
-    return existsSync4(f) && readFileSync4(f, "utf8").includes("@agentic-ui/toolbar/claude");
+    return existsSync4(f) && readFileSync4(f, "utf8").includes("@agentic-ui-dev-tool/toolbar/claude");
   }));
 }
 var ENV_DEFINE = "__AGENTIC_UI_ENV__";

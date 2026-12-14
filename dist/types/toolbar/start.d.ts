@@ -12,7 +12,7 @@ export interface Started {
  * (and any other `init` option); the config wins where both set something.
  *
  * ```ts
- * import { start } from '@agentic-ui/toolbar';
+ * import { start } from '@agentic-ui-dev-tool/toolbar';
  * start(__AGENTIC_UI__, { adapters: [react()], handlers: [clipboard()] });
  * ```
  */
